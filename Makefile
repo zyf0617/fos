@@ -1,4 +1,7 @@
-TOOLPREFIX ?= riscv64-unknown-elf-
+DETECTED_TOOLPREFIX := $(shell for prefix in riscv64-unknown-elf- riscv64-elf- riscv64-none-elf- riscv64-linux-gnu-; do \
+	if command -v $${prefix}gcc >/dev/null 2>&1; then echo $$prefix; break; fi; \
+	done)
+TOOLPREFIX ?= $(or $(DETECTED_TOOLPREFIX),riscv64-unknown-elf-)
 
 CC = $(TOOLPREFIX)gcc
 LD = $(TOOLPREFIX)ld
@@ -23,7 +26,7 @@ entry.o: entry.S
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 run: kernel.elf
-	$(QEMU) -machine virt -bios none -kernel kernel.elf -nographic
+	$(QEMU) -machine virt -bios none -kernel kernel.elf -smp 2 -nographic
 
 clean:
 	rm -f *.o kernel.elf

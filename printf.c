@@ -43,6 +43,10 @@ void printf(const char *fmt, ...) {
             continue;
         }
         fmt++;
+        if (*fmt == '\0') {
+            uart_putc('%');
+            break;
+        }
         switch (*fmt) {
         case 'c':
             uart_putc((char)va_arg(ap, int));

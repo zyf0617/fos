@@ -2,7 +2,9 @@
 #include "printf.h"
 
 void main(void) {
-    printf("Hello from lab-1 main!\n");
+    unsigned long hartid;
+    asm volatile("mv %0, tp" : "=r"(hartid));
+    printf("cpu %d is booting!\n", (int)hartid);
     printf("char=%c decimal=%d hex=%x ptr=%p string=%s percent=%%\n",
             'A', -42, 0x2a, (unsigned long)main, "ok");
 

@@ -8,8 +8,8 @@ _entry:
     la sp, CPU_stack
 
     li t0, STACK_SIZE
-    csrr t1, mhartid
-    addi t1, t1, 1
+    csrr tp, mhartid
+    addi t1, tp, 1
     mul t0, t0, t1
     add sp, sp, t0
 
