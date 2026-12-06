@@ -1,17 +1,4 @@
 #include "mod.h"
-#include "../agent/mod.h"
-
-#if PROC_LIFECYCLE
-static uint64 sys_fork(void) { return proc_fork(); }
-static uint64 sys_exit(void) { proc_exit(arg_raw(0)); }
-static uint64 sys_wait(void) { return proc_wait(arg_raw(0)); }
-static uint64 sys_yield(void) { proc_yield(); return 0; }
-static uint64 sys_getpid(void) { return myproc()->pid; }
-#endif
-
-#if AGENT_SCHED
-static uint64 sys_agentctl(void) { return proc_agentctl(arg_raw(0), arg_raw(1), arg_raw(2)); }
-#endif
 
 static uint64 (*const services[])(void) = {
     [SYS_helloworld] = sys_helloworld,
@@ -22,16 +9,6 @@ static uint64 (*const services[])(void) = {
     [SYS_mmap] = sys_mmap,
     [SYS_munmap] = sys_munmap,
     [SYS_printf] = sys_printf,
-#if PROC_LIFECYCLE
-    [SYS_fork] = sys_fork,
-    [SYS_exit] = sys_exit,
-    [SYS_wait] = sys_wait,
-    [SYS_yield] = sys_yield,
-    [SYS_getpid] = sys_getpid,
-#if AGENT_SCHED
-    [SYS_agentctl] = sys_agentctl,
-#endif
-#endif
 };
 
 void syscall(void)
@@ -39,21 +16,8 @@ void syscall(void)
     proc_t *p = myproc();
     assert(p && p->tf, "syscall: no trapframe");
     uint64 number = p->tf->a7;
-#if AEGIS
-    if (number < sizeof(services) / sizeof(services[0]) && !agent_allowed(p, number))
-    {
-        p->tf->a0 = number == SYS_mmap ? 0 : (uint64)-1;
-        agent_record(p, AGENT_CAP_DENY, number, (uint64)-1);
-        return;
-    }
-#endif
     p->tf->a0 = number < sizeof(services) / sizeof(services[0]) && services[number]
                 ? services[number]() : (uint64)-1;
-#if AEGIS
-    // 记录成功/失败，不将brk/mmap返回的用户地址写入审计。
-    bool failed = number == SYS_mmap ? p->tf->a0 == 0 : p->tf->a0 == (uint64)-1;
-    agent_record(p, AGENT_SYSCALL, number, failed ? (uint64)-1 : 0);
-#endif
 }
 
 uint64 arg_raw(int index)

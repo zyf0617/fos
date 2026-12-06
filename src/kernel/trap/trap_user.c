@@ -1,6 +1,5 @@
 #include "mod.h"
 #include "../syscall/mod.h"
-#include "../agent/mod.h"
 
 extern char trampoline[], user_vector[], user_return[], kernel_vector[];
 #ifdef LAB4_TEST
@@ -19,14 +18,6 @@ void trap_user_handler(void)
     if (cause == 8)
     {
         p->tf->user_to_kern_epc += 4;
-#ifdef PROC_TEST
-        if (p->tf->a7 == 200)
-        {
-            pmem_test_fail_after((int)p->tf->a0);
-            p->tf->a0 = 0;
-        }
-        else
-#endif
 #ifdef LAB4_TEST
         if (p->tf->a7 == 99)
             p->tf->a0 = timer_get_ticks();
@@ -44,10 +35,6 @@ void trap_user_handler(void)
     else if (cause == (SCAUSE_INTERRUPT | SCAUSE_S_TIMER))
     {
         timer_interrupt_handler();
-#if PROC_PREEMPT
-        // 用户整数现场和epc已保存；timer锁已释放，内核路径不抢占。
-        proc_timer_tick();
-#endif
 #ifdef LAB4_TEST
         if (timer_get_ticks() == 3)
             printf("lab-4 user timer interrupt test passed\n");
@@ -64,9 +51,6 @@ void trap_user_handler(void)
         if (pages < 0)
         {
             printf("lab-5 stack growth failed\n");
-#if AEGIS
-            agent_record(p, AGENT_FAULT, cause, (uint64)-1);
-#endif
             proc_return();
         }
         p->ustack_npage = pages;
@@ -74,9 +58,6 @@ void trap_user_handler(void)
     }
     else
     {
-#if AEGIS
-        agent_record(p, AGENT_FAULT, cause, (uint64)-1);
-#endif
         printf("lab-4 user fault: cause=%p epc=%p stval=%p\n",
                cause, p->tf->user_to_kern_epc, r_stval());
         proc_return();
@@ -96,12 +77,7 @@ void trap_user_return(void)
     tf->user_to_kern_hartid = r_tp();
     w_stvec(TRAMPOLINE + ((uint64)user_vector - (uint64)trampoline));
     w_sepc(tf->user_to_kern_epc);
-    uint64 status = (r_sstatus() & ~(SSTATUS_SPP | (1ul << 18))) | SSTATUS_SPIE;
-#if PROC_LIFECYCLE
-    // 本阶段只保存整数现场；显式关闭FS/VS，禁止任务共享未保存的扩展寄存器。
-    status &= ~((3ul << 13) | (3ul << 9));
-#endif
-    w_sstatus(status);
+    w_sstatus((r_sstatus() & ~(SSTATUS_SPP | (1ul << 18))) | SSTATUS_SPIE);
     uint64 address = TRAMPOLINE + ((uint64)user_return - (uint64)trampoline);
     ((void (*)(uint64, uint64))address)(TRAPFRAME, MAKE_SATP(p->pgtbl));
     __builtin_unreachable();

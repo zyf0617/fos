@@ -3,7 +3,6 @@
 #include "mem/mod.h"
 #include "trap/mod.h"
 #include "proc/mod.h"
-#include "agent/mod.h"
 //_entry在kernel.ld中定义 将后续hart中的启动地址定义为该地址
 extern void _entry_secondary(void);
 
@@ -21,9 +20,6 @@ void main(void)
         printf("cpu %d is booting with OpenSBI!\n", (int)hartid);
         pmem_init();
         mmap_init();
-#if AEGIS
-        agent_init();
-#endif
         kvm_init();
         trap_kernel_init();
         __sync_synchronize();
@@ -58,13 +54,9 @@ void main(void)
     if (hartid == boot_hartid)
     {
         mem_self_test();
-#if defined(LAB5_TEST) && !defined(PROC_TEST)
+#ifdef LAB5_TEST
         proc_self_test();
         lab5_self_test();
-        proc_clone_self_test();
-#endif
-#ifdef AGENT_TEST
-        agent_self_test();
 #endif
 #ifdef LAB4_TEST
         lab4_memory_test();
@@ -77,13 +69,9 @@ void main(void)
     trap_kernel_inithart();
     if (hartid == boot_hartid)
         uart_enable_rx_interrupt();
-#if defined(LAB5_TEST) && !defined(PROC_TEST)
+#ifdef LAB5_TEST
     if (hartid != boot_hartid)
         lab5_pool_worker();
-#endif
-#ifdef AGENT_TEST
-    if (hartid != boot_hartid)
-        agent_test_worker();
 #endif
 
 #if defined(LAB4_TEST) && LAB4_SCENARIO >= 6 && LAB4_SCENARIO <= 8

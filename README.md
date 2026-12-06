@@ -1,4 +1,4 @@
-# AegisOS Lab 5：用户虚拟内存与系统调用
+# Lab 5：用户虚拟内存与系统调用
 
 基于个人 Lab 4 提交 `928fa8e`，按助教 `lab5` 分支 `4a0f4b7` 的规格增量实现。先单独提交规格，再接平台、用户内存与验收；保留 Lab 4 的权限隔离、寄存器现场、失败回滚和紧急报错修复。
 
@@ -12,15 +12,8 @@
 - 缩堆和 munmap 同时回收解除范围内的空页表页；保留根页表、仍有映射的相邻分支及特殊映射，无须等进程退出才归还内核页。
 - 页表复制保留内容与权限，用户物理页独立；销毁统一回收用户页及页表，trapframe 由进程单独回收，trampoline 共享。用户故障后动态堆、栈和 mmap 资源全部回收，内核继续响应中断。
 - 实际启动核 `boot_hartid` 创建唯一用户进程，辅助核留在内核；UART 接收和全局 ticks 归属该启动核。RX 中断为 IER bit0，TX bit1 不开启。
-- 可选 `AEGIS=1`：Agent Group 保护原型，包含共享用户页预算、成员数上限、syscall允许集合与64事件审计环；默认关闭，不改变课程ABI。当前没有组级调度、用户态管理器或真实LLM运行能力。
 
-默认课程路径维持单用户执行；可选`PROC_LIFECYCLE=1`支持单启动hart上的协作式fork/exit/wait/yield。另设`PROC_PREEMPT=1`启用用户态时钟抢占RR；exec、文件系统及浮点上下文切换尚未实现。
-
-汇报与设计材料：[功能实现说明](docs/功能实现说明.md)（实现路径、边界、演示及后续依赖）、[竞赛参考与差异化路线](docs/竞赛参考与差异化路线.md)（2025获奖作品及借鉴来源）、[Agent验收记录](docs/AGENT_VALIDATION.md)。新增功能需同步维护实现说明。
-
-研究与选型：[近期研究与成熟技术](docs/研究与技术选型.md)，含2025–2026论文、Linux/FreeBSD/运行时机制、阅读深度、采用顺序及实现映射。已应用分类分配失败事件、成功事件过滤及资源复制阶段的组继承。
-
-后续路线：[阶段开发计划](docs/后续开发计划.md)。资源复制与可选协作式生命周期已完成；`make test-process`运行真实fork/exit/wait/yield/getpid、父子内存隔离、失败回收及孤儿测试。默认关闭扩展，启用方式为`PROC_LIFECYCLE=1`，[生命周期契约与验收](docs/PROCESS_VALIDATION.md)说明ABI、边界与证据。`make test-rr`已验证两个不主动yield任务的抢占运行，保留同镜像串行负对照，见[RR验收](docs/RR_VALIDATION.md)。组管理、agentctl和组间加权调度已接入，可用`make build-aegis`构建或`make run-aegis`运行完整配置。`make test-groups`检查功能与错误处理；后续以实际功能开发为主。
+本阶段没有调度器、fork/wait/exec、文件系统及浮点上下文切换。页表复制供后续实验使用，不等于已经实现多进程。
 
 ## 构建与运行
 
@@ -51,7 +44,6 @@ VF2 生成 `target/vf2/kernel/kernel-vf2.elf` 与 `kernel-vf2.bin`；后者包�
 make test-lab5
 make test-lab4
 make test-lab3
-make test-agent
 ```
 
 `make test` 默认运行 Lab 5。分组定位：
@@ -63,10 +55,6 @@ python3 tests/test_lab5.py --group mmap
 python3 tests/test_lab5.py --group pagetable
 python3 tests/test_lab5.py --group platform
 ```
-
-`make test-agent` 检查组共享预算、双hart单页预算竞争、只收紧策略与一致快照、heap/stack/mmap的配额与OOM回滚、真实ecall权限拒绝、预算复用、审计覆盖及故障清理；另验证关闭审计时保护仍有效、开启Aegis的Lab5负载和同目录开关切换。专用镜像配置为4页预算并拒绝copyout；普通 `make run AEGIS=1` 使用64页、1成员、全部课程服务权限。用户目前不能修改这些内核策略。
-
-`AEGIS_AUDIT=0` 可独立关闭事件采集并保留保护，默认等于 `AEGIS`；`AEGIS_AUDIT_SUCCESS=0` 只过滤成功syscall事件，保留拒绝、故障和生命周期。组快照区分预算拒绝与实际分配失败，审计快照区分过滤与覆盖。`make bench-agent` 使用相同用户镜像比较基线、仅保护、全量审计和过滤审计四配置。已保存的[本轮四配置结果](docs/benchmarks/agent/2026-10-23-selected/README.md)与[历史三配置数据](docs/benchmarks/agent/2026-10-23/README.md)分别保留；这些QEMU数据不能推导为实板或真实Agent性能。
 
 | 验收 | 内容 |
 | --- | --- |
