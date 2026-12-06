@@ -1,8 +1,61 @@
-# AegisOS Lab 5：用户虚拟内存与系统调用
+# AegisOS Lab 6：多进程调度与生命周期
+
+本分支承接 `lab5`，实现 [Gitee C 版 Lab 6](https://gitee.com/christinaaa/ecnu-oslab-2026-task/tree/lab6) 提交 `7effc117` 的课程要求。默认`LAB6=1`：32个进程槽、QEMU 1/2 hart调度、用户/内核时钟抢占、fork/exit/wait、通道睡眠唤醒、定时睡眠及睡眠锁。每槽独立内核栈带guard页；继续使用已有安全用户复制、页表复制及分配失败回滚。
+
+```sh
+make build                      # 默认QEMU双核，Lab6课程ABI
+make run                        # fork → sleep(30) → exit(1234) → wait演示
+make run CPUNUM=1               # 单核同一调度与生命周期
+make test-lab6                   # 1/2核课程与边界验收；等同make test
+make build PLATFORM=vf2         # 保留开发板镜像构建；实板尚未运行验收
+```
+
+首进程PID为1，正常运行时持续收养、wait孤儿。普通进程退出或用户故障后保留ZOMBIE及资源，wait成功复制**32位int**退出码后回收；坏指针不消费僵尸。首进程死亡保留ZOMBIE到重启，其他进程继续运行。只保存整数现场，用户浮点/向量关闭；不包含exec、文件系统或公平性保证。
+
+可选`LAB6_REAPER=1`增强首进程故障后的资源回收：首进程退出即撤销收养身份，scheduler在安全切出后自动回收首进程及无父僵尸，归还页面、mmap节点、组预算和进程槽。**有存活父进程的子进程仍保留ZOMBIE，由父进程wait取得退出码**。此模式不重启init、不选举新管理员。课程默认`LAB6_REAPER=0`保留原约定；普通演示可执行`make run LAB6_REAPER=1`，竞赛build/run自动启用。详见[回收增强与验证](docs/ORPHAN_REAPER.md)。
+
+| 编号 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 服务 | brk | mmap | munmap | print_str | print_int | getpid | fork | wait | exit | sleep |
+
+`print_str`按原文输出，最长127字节加NUL；`print_int`按有符号32位输出；sleep长度是共享tick数，每tick名义约100ms。调用0及未注册编号返回-1。
+
+默认课程运行层在`src/kernel/proc/scheduler.c`；独占资源仍由`proc.c`管理，调度锁及状态放在固定槽中，资源回滚不会破坏锁。锁序、阶段规格冲突及实现顺序见[Lab6实施契约](docs/LAB6_PLAN.md)，测试与限制见[Lab6验收记录](docs/LAB6_VALIDATION.md)。
+
+竞赛机制现在可在Lab6多hart路径中直接演示：
+
+```sh
+make run-contest                 # 管理者创建组→任务耗尽配额→wait回收→读取审计
+make run-contest CPUNUM=1        # 单核同样可演示
+make test-control               # 1/2核 × 三种审计配置的真实用户态验收
+```
+
+`run-contest`启用`LAB6=1 LAB6_REAPER=1 AEGIS=1 AEGIS_CONTROL=1 AEGIS_DEMO=1`，产物在`target/contest/<platform>`。可选11号agentctl支持创建、指定组派生、自身/授权查询、在线收紧、删除空组及有界审计读取。**管理权只属于首进程，fork/spawn不继承**；有父僵尸的预算保留到wait，无父僵尸安全切出后由scheduler回收，不能用未回收的僵尸绕过配额。首进程槽复用不继承管理权。成功读取审计不追加自己的事件。
+
+[竞赛控制平面说明与验收](docs/AEGIS_CONTROL_VALIDATION.md)记录机制、证据、调用方式及限制；[实施契约](docs/AEGIS_CONTROL_PLAN.md)记录已有组控制原型。课程默认关闭该入口，1–10 ABI继续保持。新多核控制平面与旧组加权调度分别运行；本轮未作公平性或性能提升结论。
+
+旧实验使用`LAB6=0`：`make run LAB6=0`进入原Lab5演示，`test-lab3/4/5`和既有Agent/进程/RR/组测试已显式选择历史模式。`PROC_LIFECYCLE=1`及旧专用测试模式默认选择`LAB6=0`；同时显式传`LAB6=1`会报错。`make run-aegis`仍进入原单启动hart的组调度扩展；新课程ABI下`AEGIS=1`可继承页预算、成员限制及服务门禁/审计，但不混入旧agentctl编号。
+
+生产镜像不包含测试故障注入或200号内部探针；配置变化触发重建，测试产物分目录保存。
+
+## 当前目录与入口
+
+- `src/kernel/`：内核；`main.c`负责初始化，`proc/scheduler.c`是Lab6调度与生命周期入口。
+- `src/user/initcode.c`：默认首个用户程序；`make run-contest`改用`demos/aegis_control.c`。
+- `tests/`：用户态测试程序与宿主Python验收脚本；`demos/`：独立演示源码。两者均为普通目录。
+- `spec/`：模块契约；`docs/`：实施说明与验收证据；`target/`：构建镜像及运行日志。
+
+`make test`默认运行Lab6，竞赛控制使用`make test-control`，旧实验使用各自的`test-lab3/4/5`入口。Lab6与控制验收摘要记录源码及构建文件、测试程序的指纹；缺少必要文件或验收期间源码改变会报错，不能沿用该次成功结论。课程复核结果见[Lab 6 验收记录](docs/LAB6_VALIDATION.md)。
+
+---
+
+以下保留Lab5及预研扩展的实现记录，所述“默认课程模式”均指`LAB6=0`。
+
+## Lab 5 历史实现：用户虚拟内存与系统调用
 
 基于个人 Lab 4 提交 `928fa8e`，按助教 `lab5` 分支 `4a0f4b7` 的规格增量实现。先单独提交规格，再接平台、用户内存与验收；保留 Lab 4 的权限隔离、寄存器现场、失败回滚和紧急报错修复。
 
-## 当前实现
+## Lab5保留实现（LAB6=0）
 
 - syscall 编号 0–7：helloworld、copyin、copyout、copyinstr、brk、mmap、munmap、printf；a7 为编号、a0..a5 为参数、a0 为结果。
 - 用户指针经过逐页 V/U/R/W 检查；跨页复制与有界字符串复制均可返回失败，不触发内核 panic。printf 将用户字符串按原文输出，最多 127 字节加 NUL。
@@ -12,7 +65,7 @@
 - 缩堆和 munmap 同时回收解除范围内的空页表页；保留根页表、仍有映射的相邻分支及特殊映射，无须等进程退出才归还内核页。
 - 页表复制保留内容与权限，用户物理页独立；销毁统一回收用户页及页表，trapframe 由进程单独回收，trampoline 共享。用户故障后动态堆、栈和 mmap 资源全部回收，内核继续响应中断。
 - 实际启动核 `boot_hartid` 创建唯一用户进程，辅助核留在内核；UART 接收和全局 ticks 归属该启动核。RX 中断为 IER bit0，TX bit1 不开启。
-- 可选 `AEGIS=1`：Agent Group 保护原型，包含共享用户页预算、成员数上限、syscall允许集合与64事件审计环；默认关闭，不改变课程ABI。当前没有组级调度、用户态管理器或真实LLM运行能力。
+- 可选 `AEGIS=1`：Agent Group 保护原型，包含共享用户页预算、成员数上限、syscall允许集合与64事件审计环；默认关闭，不改变课程ABI。另启 `AGENT_SCHED=1` 可使用可信组管理和组间加权调度；真实LLM工作负载尚未接入。
 
 默认课程路径维持单用户执行；可选`PROC_LIFECYCLE=1`支持单启动hart上的协作式fork/exit/wait/yield。另设`PROC_PREEMPT=1`启用用户态时钟抢占RR；exec、文件系统及浮点上下文切换尚未实现。
 
@@ -20,7 +73,17 @@
 
 研究与选型：[近期研究与成熟技术](docs/研究与技术选型.md)，含2025–2026论文、Linux/FreeBSD/运行时机制、阅读深度、采用顺序及实现映射。已应用分类分配失败事件、成功事件过滤及资源复制阶段的组继承。
 
-后续路线：[阶段开发计划](docs/后续开发计划.md)。资源复制与可选协作式生命周期已完成；`make test-process`运行真实fork/exit/wait/yield/getpid、父子内存隔离、失败回收及孤儿测试。默认关闭扩展，启用方式为`PROC_LIFECYCLE=1`，[生命周期契约与验收](docs/PROCESS_VALIDATION.md)说明ABI、边界与证据。`make test-rr`已验证两个不主动yield任务的抢占运行，保留同镜像串行负对照，见[RR验收](docs/RR_VALIDATION.md)。组管理、agentctl和组间加权调度已接入，可用`make build-aegis`构建或`make run-aegis`运行完整配置。`make test-groups`检查功能与错误处理；后续以实际功能开发为主。
+已有扩展与验证入口如下。各开关默认关闭，配置依赖由构建系统检查；阶段记录见[开发计划](docs/后续开发计划.md)。
+
+| 配置 | 已有能力 | 验收入口 |
+| --- | --- | --- |
+| 默认课程模式 | Lab 5 用户内存与0–7号服务 | `make test-lab5`、`make test-lab4`、`make test-lab3` |
+| `AEGIS=1` | 组共享预算、服务门禁、可选审计 | `make test-agent` |
+| `PROC_LIFECYCLE=1` | fork/exit/wait/yield/getpid、失败回收与孤儿清理 | `make test-process`；[生命周期验收](docs/PROCESS_VALIDATION.md) |
+| 再加 `PROC_PREEMPT=1` | 用户态timer抢占、进程RR | `make test-rr`、`python3 tests/test_process.py --preempt`；[RR验收](docs/RR_VALIDATION.md) |
+| `make build-aegis` / `make run-aegis` | 统一启用保护、生命周期、抢占与 `AGENT_SCHED=1` 组管理/加权选择 | `make test-groups`；[组管理说明](docs/功能实现说明.md#66-组管理与加权调度) |
+
+`run-aegis`运行现有Lab 5演示程序；组管理接口的实际调用由`test-groups`专用用户镜像覆盖。组调度功能检查尚不能证明公平性或性能收益。
 
 ## 构建与运行
 
@@ -29,16 +92,16 @@
 ```bash
 source ../env.sh
 export OPENSBI="$OSLAB_ROOT/toolchain/usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin"
-make build PLATFORM=qemu
-make run PLATFORM=qemu
+make build PLATFORM=qemu LAB6=0
+make run PLATFORM=qemu LAB6=0
 ```
 
-正常安装的 QEMU 可不设置 OPENSBI，使用默认固件。QEMU 固定双 hart、130 MiB RAM，默认产物 `target/qemu/kernel/kernel-qemu.elf`。初次从旧构建迁移或切换宿主工具链时清理旧产物；普通源码/选项变化支持增量重编译。
+正常安装的 QEMU 可不设置 OPENSBI，使用默认固件。`LAB6=0`下QEMU固定双 hart、130 MiB RAM，默认产物 `target/qemu/kernel/kernel-qemu.elf`。初次从旧构建迁移或切换宿主工具链时清理旧产物；普通源码/选项变化支持增量重编译。
 
-默认用户程序演示数组往返、字符串、堆、多页栈和 mmap，输出 `lab-5 demo PASS` 后保持用户循环。输入字符可观察 UART 编辑回显，Ctrl-a 后 x 退出 QEMU。
+`LAB6=0`的用户程序演示数组往返、字符串、堆、多页栈和 mmap，输出 `lab-5 demo PASS` 后保持用户循环。输入字符可观察 UART 编辑回显，Ctrl-a 后 x 退出 QEMU。
 
 ```bash
-make build PLATFORM=vf2
+make build PLATFORM=vf2 LAB6=0
 ```
 
 VF2 生成 `target/vf2/kernel/kernel-vf2.elf` 与 `kernel-vf2.bin`；后者包含供 U-Boot booti 使用的 RISC-V Image 头。两平台产物隔离。`make run/debug PLATFORM=vf2` 拒绝自动启动并提示使用 booti。
@@ -52,9 +115,13 @@ make test-lab5
 make test-lab4
 make test-lab3
 make test-agent
+make test-process
+python3 tests/test_process.py --preempt
+make test-rr
+make test-groups
 ```
 
-`make test` 默认运行 Lab 5。分组定位：
+`make test-lab5`运行Lab5回归；`make test`默认运行Lab6。Lab5分组定位：
 
 ```bash
 python3 tests/test_lab5.py --group copy
@@ -64,7 +131,7 @@ python3 tests/test_lab5.py --group pagetable
 python3 tests/test_lab5.py --group platform
 ```
 
-`make test-agent` 检查组共享预算、双hart单页预算竞争、只收紧策略与一致快照、heap/stack/mmap的配额与OOM回滚、真实ecall权限拒绝、预算复用、审计覆盖及故障清理；另验证关闭审计时保护仍有效、开启Aegis的Lab5负载和同目录开关切换。专用镜像配置为4页预算并拒绝copyout；普通 `make run AEGIS=1` 使用64页、1成员、全部课程服务权限。用户目前不能修改这些内核策略。
+`make test-agent` 检查组共享预算、双hart单页预算竞争、只收紧策略与一致快照、heap/stack/mmap的配额与OOM回滚、真实ecall权限拒绝、预算复用、审计覆盖及故障清理；另验证关闭审计时保护仍有效、开启Aegis的Lab5负载和同目录开关切换。专用镜像配置为4页预算并拒绝copyout；普通 `make run LAB6=0 AEGIS=1` 使用64页、1成员、全部课程服务权限。该旧配置没有用户管理入口；旧完整Aegis配置下仅首进程可创建组、向指定组派生、调整权重和删除空组，已有组的页/成员上限与允许集合尚无用户修改接口。Lab6的在线收紧接口见本文开头的竞赛控制说明。
 
 `AEGIS_AUDIT=0` 可独立关闭事件采集并保留保护，默认等于 `AEGIS`；`AEGIS_AUDIT_SUCCESS=0` 只过滤成功syscall事件，保留拒绝、故障和生命周期。组快照区分预算拒绝与实际分配失败，审计快照区分过滤与覆盖。`make bench-agent` 使用相同用户镜像比较基线、仅保护、全量审计和过滤审计四配置。已保存的[本轮四配置结果](docs/benchmarks/agent/2026-10-23-selected/README.md)与[历史三配置数据](docs/benchmarks/agent/2026-10-23/README.md)分别保留；这些QEMU数据不能推导为实板或真实Agent性能。
 

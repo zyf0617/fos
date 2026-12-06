@@ -1,5 +1,5 @@
 module: kernel/agent
-authority: ../../../../AegisOS_ARCHITECTURE.md
+authority: ../../INIT.md
 stage: 课程保护、进程生命周期与组管理开发
 configuration:
   AEGIS: 默认0；1启用启动组、内存收费及系统调用权限/审计钩子
@@ -9,15 +9,16 @@ configuration:
   GROUP_TEST: 默认0；1要求AGENT_SCHED=1，运行组管理功能检查，与其他专用镜像互斥
   AGENT_TEST: 默认0；1要求AEGIS=1，启用隔离测试镜像和故障注入
   AGENT_BENCH: 默认0；1编译相同用户微基准，禁止与其他测试镜像混用
+  AEGIS_CONTROL: 默认0；Lab6多hart控制平面，1要求LAB6=1 AEGIS=1，规格见agent-control.yaml。
 rules:
-- 普通未入组进程保持课程路径；课程syscall编号0至7不变，仅AGENT_SCHED扩展注册13号agentctl，契约见lifecycle.yaml。
-- group由内核持有；初始化设置id、用户数据页限额、进程数限额及课程8位/生命周期扩展13位/组管理扩展14位syscall允许集合；普通任务不能修改策略，仅初始管理员可通过受控接口创建组及调整权重。
-- attach在进程独占上下文检查成员数及初始页数，成功后发布归属；重复attach或超限失败且不改变状态。
+- 普通进程保持所选课程路径；LAB6基础1–10，AEGIS_CONTROL额外11号agentctl；旧LAB6=0的AGENT_SCHED使用13号。
+- group由内核持有；初始化设置id、用户数据页限额、进程数限额及LAB6的1–10位/历史课程8位/生命周期扩展13位/组管理扩展14位syscall允许集合；普通任务不能修改策略，仅初始管理员可通过受控接口创建组及调整权重。
+- attach在进程独占上下文检查成员/页数；成功发布归属；超限不改占用或归属，但增加quota_denied并记录被拒绝目标组及尝试PID。
 - 当前启动进程在构造完成后以代码页和初始栈页共2页入组；页表页与trapframe不计入用户数据页预算。
 - heap、stack及mmap分配先在组锁内预留整批页数；物理分配或建表失败归还预算；解除成功后归还对应预算。
 - 每进程保留收费页数，组用量为所有成员收费之和；detach归还该成员剩余收费并清除归属，重复detach无操作。
 - 当前页预算包含已提交及尚未完成的预留；snapshot在组锁内读一致快照，峰值统计预留高水位，拒绝计数和峰值不随事务失败回滚。
-- 内核restrict接口仅允许收紧权限与上限，不能少于当前预算/成员占用；失败策略不变，用户态没有调用该接口的ABI。
+- 内核restrict接口仅允许收紧权限与上限，不能少于当前预算/成员占用；失败策略不变，AEGIS_CONTROL启用后仅首进程可经11号入口调用该收紧接口；旧模式保持原行为。
 - 底层uvm_copy_pgtbl不自动收费；proc_clone_resources在复制前通过agent_attach预留子成员及全部实际用户叶页，失败销毁并detach，成功仍不发布运行状态；PROC_LIFECYCLE开启后由proc_fork接进程槽位、私有内核栈及协作式调度。
 - syscall分派先验证64位编号，再检查允许集合；拒绝时不调用服务，mmap返回0，其他返回-1；未知编号返回-1。
 - 生命周期扩展新增事件8表示退出；exit不会返回统一分派，因此不产生完成事件3；其余编号保持不变。
@@ -27,7 +28,8 @@ rules:
 - 审计过滤在组快照和入环之前执行，主动过滤不分配序号；filtered与recorded/overwritten分别统计，不能把过滤数当作丢失数。
 - 审计热路径不打印、不分配，不记录用户字符串、地址或复制缓冲区；组锁释放后才取审计锁，避免反向锁序。
 - syscall完成审计只保存成功0/失败-1，mmap/brk的成功地址不进入事件；用户故障仅保存scause，不保存stval。
-- 地址空间只由当前拥有者hart修改，group计数和审计环各自受锁保护；本阶段不支持运行中的跨核迁移与并发detach。
+- 地址空间只由当前拥有者hart修改，group计数和审计环各自受锁保护；LAB6支持按进程锁交接的跨核迁移；同一进程不会同时运行或detach，进程间的计数变化受组锁保护；旧组调度仍限定启动hart。
+- fork/spawn物理分配失败回滚后增加allocation_failed并记录ALLOC_CLONE=4；节点耗尽和配额拒绝不混入物理失败统计。
 acceptance:
 - 组共享预算、成员数超限、重复加入、移除与预算复用；未入组进程不受策略影响。
 - 实际heap/mmap/stack调用接入统一预算；配额拒绝与逐分配点OOM不改变原映射、元数据或预算。
@@ -42,11 +44,11 @@ functions:
     pre: 启动核单次执行，尚无并发事件
     post: 初始化审计锁、序号和固定启动组，测试策略与默认策略分别编译
   agent_group_init:
-    pre: 内核独占且尚无成员的存储；对象寿命覆盖所有成员；mask仅课程低8位、生命周期低13位或组管理低14位
+    pre: 内核独占且尚无成员的存储；对象寿命覆盖所有成员；mask为LAB6的1–10位，或历史课程低8位、生命周期低13位、组管理低14位
     post: 计数清零并设置锁与策略；不分配物理内存
   agent_attach:
     pre: 进程归属由调用者独占，initial_pages准确表示该成员已有或本次构造预留的数据页
-    post: 成功0并发布组归属及收费；重复加入或超过页数/成员限制返回-1，计数不变
+    post: 成功0并发布组归属及收费；重复加入或超过页数/成员限制返回-1，计数不变；预算拒绝增加quota_denied及拒绝事件，仍不发布归属。
   agent_detach:
     pre: 成员地址空间已停止使用并完成资源销毁，且不存在并发入组或分配
     post: 归还该成员剩余收费和名额、记录移除并清除归属；无归属时无操作
@@ -80,7 +82,9 @@ functions:
   agent_audit_dump:
     pre: 内核诊断上下文；不能作为无界并发生产时的可靠持久化导出
     post: 在审计锁外打印保留事件及丢失数；读取不清空环
-
+  agent_clone_allocation_failed:
+    pre: clone已回滚；源成员或注册表pin稳定持有目标组；非节点不足及配额拒绝。
+    post: 组锁内增加allocation_failed，锁外记录AGENT_ALLOC_FAIL/AGENT_ALLOC_CLONE；事件页数为回滚后的组用量。
 managed_groups:
 - 固定4组含启动组1，仅启动hart关中断且无锁时操作管理表；新组号单调正增长不复用，到有符号long上限拒绝。
 - 创建验证1至64页、1至PROC_SLOTS成员、1至16权重和允许集合；不得授予管理员当前没有的服务权限。

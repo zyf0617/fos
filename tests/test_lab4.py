@@ -16,6 +16,7 @@ PANIC_SCENARIOS = [('panic-normal', 6), ('panic-print-lock', 7),
 
 
 def build(name, *, force=False, **options):
+    options.setdefault("LAB6", 0)
     target = OUT / name
     target.mkdir(parents=True, exist_ok=True)
     command = ['make', '--no-print-directory', 'build', f'TARGET={target.relative_to(ROOT)}']
@@ -179,7 +180,7 @@ def main():
         else:
             markers += [b'lab-4 user timer interrupt test passed']
         run(name, target, markers, hello_count=2, fault=fault, context=True)
-    result = subprocess.run(['make', 'build', 'CPUNUM=1'], cwd=ROOT,
+    result = subprocess.run(['make', 'build', 'LAB6=0', 'CPUNUM=1'], cwd=ROOT,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode == 0:
         raise RuntimeError('Lab 5 course configuration accepted CPUNUM=1')

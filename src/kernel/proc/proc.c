@@ -77,6 +77,7 @@ static int clone_resources(proc_t *dst, const proc_t *src, int pid, agent_group_
         assert(!((uint8 *)dst)[i], "proc_clone: destination not empty");
     dst->pid = pid;
 #if AEGIS
+    bool node_failure = false;
     // 源由调用者稳定持有；先在同一组锁内预留成员和整批数据页。
     if (group && agent_attach(dst, group, user_pages(src->pgtbl, 2)))
         goto failed;
@@ -92,7 +93,13 @@ static int clone_resources(proc_t *dst, const proc_t *src, int pid, agent_group_
     for (mmap_region_t *r = src->mmap; r; r = r->next)
     {
         mmap_region_t *node = mmap_region_alloc();
-        if (!node) goto failed;
+        if (!node)
+        {
+#if AEGIS
+            node_failure = true;
+#endif
+            goto failed;
+        }
         *node = *r;
         node->next = NULL;
         *tail = node;
@@ -112,7 +119,14 @@ static int clone_resources(proc_t *dst, const proc_t *src, int pid, agent_group_
     // kstack/ctx 保持零：资源准备成功不等于可被调度运行。
     return 0;
 failed:
+#if AEGIS
+    // attach失败是配额拒绝，节点耗尽不是物理页失败；均不混入该计数。
+    agent_group_t *failed_group = dst->agent;
+#endif
     proc_release_resources(dst);
+#if AEGIS
+    if (failed_group && !node_failure) agent_clone_allocation_failed(failed_group, pid);
+#endif
     return -1;
 }
 
@@ -121,7 +135,7 @@ int proc_clone_resources(proc_t *dst, const proc_t *src, int pid)
     assert(src != NULL, "proc_clone: missing source");
     return clone_resources(dst, src, pid, src->agent);
 }
-#if AGENT_SCHED
+#if AGENT_SCHED || AEGIS_CONTROL
 int proc_clone_resources_to_group(proc_t *dst, const proc_t *src, int pid, agent_group_t *group)
 {
     assert(group != NULL, "proc_clone: missing destination group");
@@ -185,6 +199,9 @@ void proc_make_first(void)
     uint32 nodes_before = mmap_available();
     if (!construct_first(&first))
     {
+#if LAB6
+        panic("lab-6: cannot construct first process");
+#endif
         printf("lab-4 first process allocation failed\n");
         if (was_enabled)
             intr_on();
@@ -199,7 +216,11 @@ void proc_make_first(void)
         return;
     }
 #endif
-#if PROC_LIFECYCLE
+#if LAB6
+    proc_publish_first(&first.proc);
+    if (was_enabled) intr_on();
+    return;
+#elif PROC_LIFECYCLE
     proc_lifecycle_run(&first.proc);
 #else
     cpu->proc = &first.proc;
@@ -229,6 +250,9 @@ void proc_make_first(void)
 
 void proc_return(void)
 {
+#if LAB6
+    proc_first_return();
+#endif
 #if PROC_LIFECYCLE
     proc_exit((uint64)-1);
 #endif

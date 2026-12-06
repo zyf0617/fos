@@ -4,17 +4,18 @@ owns:
 - src/kernel/syscall/sysfunc.c
 - src/kernel/syscall/method.h
 - src/kernel/syscall/mod.h
-- src/kernel/syscall/type.h
 state:
-  syscall_table: 固定有界分发表；编号与src/user/syscall_num.h一致，0至7依次为helloworld、copyin、copyout、copyinstr、brk、mmap、munmap、printf。
+  syscall_table: LAB6编号1 brk、2 mmap、3 munmap、4 print_str、5 print_int、6 getpid、7 fork、8 wait、9 exit、10 sleep；0及其他未知编号失败。LAB6=0保留原表。
 rules:
-- AGENT_SCHED=1在生命周期调用后注册13号agentctl；首进程管理身份与普通允许集合两层校验，命令与参数布局见lifecycle.yaml。
-- PROC_LIFECYCLE=1另注册8 fork、9 exit(status64)、10 wait(status64指针/0忽略)、11 yield、12 getpid，契约见lifecycle.yaml；默认0时这些编号仍未知返回-1。
+- 仅LAB6=0且AGENT_SCHED=1注册13号agentctl，契约见lifecycle.yaml。
+- 仅LAB6=0且PROC_LIFECYCLE=1启用预研8–12 ABI及64位wait状态；默认LAB6使用课程ABI。
 - 分发和参数提取要求当前进程及trapframe有效；丢失上下文、无效内核输出指针和参数索引属于内核错误。
 - a7为调用号，a0至a5为六个原始参数，a0接收64位返回结果；只有usertrap推进epc，syscall不重复推进。
 - 用户指针只能通过uvm复制访问；用户请求无效和资源不足返回失败，不能panic。
 - 所有长度先检查完整64位参数，再缩窄到uint32；禁止把超过接口上限的用户值截断为合法长度。
 - brk失败码为(uint64)-1，mmap失败码为0，其他服务失败码为(uint64)-1；mmap/munmap/heap遵守uvm事务规则，copy允许部分复制。
+- 系统调用进入前已保存用户epc并设置kernel_vector，LAB6此时开中断；函数可被内核timer抢占，返回前trap_user_return关中断。
+- AEGIS_CONTROL=1在课程1–10之外注册11 agentctl，按完整64位command分派；关闭时11仍未知。成功审计读取不追加自己的成功事件，失败仍审计。
 functions:
   void syscall(void);:
     effects:
@@ -97,3 +98,24 @@ functions:
     - a0为用户字符串地址，最多128字节含NUL；完整copyinstr成功后用内核固定格式%s输出原文，不解释用户格式符。
     post:
     - 成功返回不含NUL的输出字节数，缺NUL或不可读返回-1且不打印前缀。
+    - LAB6以SYS_print_str注册该实现，保留127字节加NUL上限；用户格式符按原文输出。
+  uint64 sys_print_int(void);:
+    pre:
+    - 当前进程及trapframe有效。
+    effects:
+    - 按低32位有符号int打印参数。
+    post:
+    - 成功0；不读取用户指针。
+  uint64 sys_sleep(void);:
+    pre:
+    - 当前可睡眠进程上下文。
+    effects:
+    - 以完整uint64 tick数调用timer_wait；0立即返回。
+    post:
+    - 达到至少ntick个共享tick后返回0，不将其解释为精确墙钟时间。
+  uint64 sys_getpid(void);:
+    pre:
+    - 当前进程有效。
+    effects: []
+    post:
+    - 返回正PID，首进程为1。

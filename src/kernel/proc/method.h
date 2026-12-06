@@ -18,8 +18,23 @@ void proc_release_resources(proc_t *p);
 void proc_clone_self_test(void);
 #endif
 
+#if LAB6
+void proc_init(void);
+proc_t *proc_alloc(void);
+void proc_free(proc_t *p);
+void proc_publish_first(proc_t *p);
+void proc_first_return(void) __attribute__((noreturn));
+void proc_scheduler(void) __attribute__((noreturn));
+void proc_sched(void);
+void proc_sleep(void *channel, spinlock_t *lock);
+void proc_wakeup(void *channel);
+void proc_try_wakeup(proc_t *p);
+void proc_reparent(proc_t *p);
+#endif
 #if PROC_LIFECYCLE
 void proc_lifecycle_run(proc_t *initial);
+#endif
+#if PROC_LIFECYCLE || LAB6
 uint64 proc_fork(void);
 uint64 proc_wait(uint64 status);
 void proc_yield(void);
@@ -31,7 +46,20 @@ void proc_timer_tick(void);
 #endif
 
 #if AGENT_SCHED
+uint64 proc_agentctl(uint64 command, uint64 value, uint64 argument);
+#endif
+
+#ifdef LAB6_TESTING
+uint64 proc_test_command(uint64 command, uint64 argument);
+void proc_test_preempt(bool kernel);
+void proc_test_lock_wait(void);
+#endif
+
+#if AGENT_SCHED || AEGIS_CONTROL
 struct agent_group;
 int proc_clone_resources_to_group(proc_t *dst, const proc_t *src, int pid, struct agent_group *group);
-uint64 proc_agentctl(uint64 command, uint64 value, uint64 argument);
+#endif
+#if AEGIS_CONTROL
+bool proc_is_manager(void);
+uint64 proc_fork_to_group(struct agent_group *group);
 #endif

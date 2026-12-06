@@ -25,6 +25,9 @@ void main(void)
         agent_init();
 #endif
         kvm_init();
+#if LAB6
+        proc_init();
+#endif
         trap_kernel_init();
         __sync_synchronize();
         init_state = 2;
@@ -97,6 +100,9 @@ void main(void)
     if (hartid == boot_hartid && LAB4_BOOT_USER)
         proc_make_first();
 
+#if LAB6
+    proc_scheduler();
+#endif
     while (1)
         asm volatile("wfi");
 }

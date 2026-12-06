@@ -43,7 +43,7 @@ kernel_vector:
 
         ld ra, 0(sp)
         ld gp, 16(sp)
-        ld tp, 24(sp)
+        # tp保持恢复后当前hart编号；进程可能在内核抢占后迁移。
         ld t0, 32(sp)
         ld t1, 40(sp)
         ld t2, 48(sp)

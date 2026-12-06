@@ -35,6 +35,9 @@ void agent_group_init(agent_group_t *g, uint64 id, uint64 pages,
 
 void agent_init(void)
 {
+#if AEGIS_CONTROL
+    agent_control_init(&boot_group);
+#endif
 #if AGENT_SCHED
     memset(registered, 0, sizeof(registered));
     next_group_id = 2;
@@ -122,7 +125,11 @@ int agent_attach(proc_t *p, agent_group_t *g, uint64 initial_pages)
     spinlock_acquire(&g->lock);
     if (g->processes >= g->process_limit || initial_pages > g->page_limit - g->pages)
     {
+        g->quota_denied++;
         spinlock_release(&g->lock);
+        // 失败时尚未入组；只用临时事件主体解释被拒绝的目标组，不发布p->agent。
+        proc_t attempt = { .pid = p->pid, .agent = g };
+        agent_record(&attempt, AGENT_QUOTA_DENY, initial_pages, (uint64)-1);
         return -1;
     }
     g->processes++;
@@ -215,6 +222,16 @@ void agent_allocation_failed(pgtbl_t root, uint64 reason)
     g->allocation_failed++;
     spinlock_release(&g->lock);
     agent_record(p, AGENT_ALLOC_FAIL, reason, (uint64)-1);
+}
+
+void agent_clone_allocation_failed(agent_group_t *group, int pid)
+{
+    // 调用者已完成clone回滚，并以源成员或注册表pin稳定持有目标组。
+    spinlock_acquire(&group->lock);
+    group->allocation_failed++;
+    spinlock_release(&group->lock);
+    proc_t attempt = { .pid = pid, .agent = group };
+    agent_record(&attempt, AGENT_ALLOC_FAIL, AGENT_ALLOC_CLONE, (uint64)-1);
 }
 
 void agent_audit_snapshot(agent_audit_stats_t *out)

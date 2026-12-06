@@ -1,7 +1,10 @@
 #pragma once
 #include "../arch/type.h"
 
-#if PROC_LIFECYCLE
+#if LAB6
+#define N_PROC 32
+#define PROC_SLOTS N_PROC
+#elif PROC_LIFECYCLE
 #define PROC_SLOTS 4
 #else
 #define PROC_SLOTS 1

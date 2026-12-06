@@ -30,10 +30,10 @@ functions:
     effects:
     - boot_hartid初始化打印、物理内存、mmap池、内核页表及全局trap；发布init_state=2，经_entry_secondary启动辅助hart。
     - 每个hart安装内核页表、本地PLIC与stvec环境，使用SBI TIME设置首次定时事件并开启中断。
-    - 本地timer和trap就绪后由启动核开放UART RX，随后进入唯一用户进程；测试镜像可先运行资源与并发自检。
+    - 本地环境就绪后启动hart开放UART RX、构造并发布首进程；LAB6各hart进入scheduler，LAB6=0保留直接运行及内核停驻路径。
     post:
     - boot hart 在共享初始化完成前不启动其余 hart；每次HSM调用均检查sbi_ret_t.error。
-    - boot_hartid完成本地执行环境后调用proc_make_first；其他hart等待 init_state=2后完成本地初始化并停在可处理中断的wfi循环。
+    - boot_hartid调用proc_make_first；LAB6各hart进入proc_scheduler，辅助hart可以在首进程发布前空转扫描。
     - 每个hart恰好输出一次带OpenSBI的启动提示；共享初始化仅由 boot hart 执行，首进程仅由 boot_hartid 创建。
     - 主流程不返回。
   _entry_secondary:
@@ -45,3 +45,6 @@ functions:
     - 保留共享初始化结果；无效hart停驻。
 lab5_delta:
 - 首次_entry验证hart并清BSS后记录boot_hartid；HSM使用_entry_secondary不清BSS；先初始化mmap及trap，最后开放UART RX。
+lab6_delta:
+- 启动hart在共享初始化发布前执行proc_init，保留既有中断嵌套记账。
+- 各hart先完成本地页表/时钟/trap初始化；启动hart发布首进程；每hart进入proc_scheduler且不返回。

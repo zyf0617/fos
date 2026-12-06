@@ -2,6 +2,7 @@
 #define STRING_LIMIT 128
 #define ARRAY_LIMIT 64
 
+#if !LAB6
 uint64 sys_helloworld(void)
 {
     printf("proczero: hello world!\n");
@@ -29,6 +30,7 @@ uint64 sys_copyinstr(void)
     printf("%s\n", text);
     return 0;
 }
+#endif
 uint64 sys_printf(void)
 {
     char text[STRING_LIMIT];

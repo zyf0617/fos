@@ -1,11 +1,14 @@
 #include "mod.h"
 #include "../agent/mod.h"
+#include "../trap/mod.h"
 
-#if PROC_LIFECYCLE
+#if PROC_LIFECYCLE || LAB6
 static uint64 sys_fork(void) { return proc_fork(); }
 static uint64 sys_exit(void) { proc_exit(arg_raw(0)); }
 static uint64 sys_wait(void) { return proc_wait(arg_raw(0)); }
+#if !LAB6
 static uint64 sys_yield(void) { proc_yield(); return 0; }
+#endif
 static uint64 sys_getpid(void) { return myproc()->pid; }
 #endif
 
@@ -13,7 +16,31 @@ static uint64 sys_getpid(void) { return myproc()->pid; }
 static uint64 sys_agentctl(void) { return proc_agentctl(arg_raw(0), arg_raw(1), arg_raw(2)); }
 #endif
 
+#if AEGIS_CONTROL
+static uint64 sys_control(void) { return agent_control(arg_raw(0), arg_raw(1), arg_raw(2)); }
+#endif
+
+#if LAB6
+static uint64 sys_print_int(void) { printf("%d", (int)arg_raw(0)); return 0; }
+static uint64 sys_sleep(void) { timer_wait(arg_raw(0)); return 0; }
+#endif
+
 static uint64 (*const services[])(void) = {
+#if LAB6
+    [SYS_brk] = sys_brk,
+    [SYS_mmap] = sys_mmap,
+    [SYS_munmap] = sys_munmap,
+    [SYS_print_str] = sys_printf,
+    [SYS_print_int] = sys_print_int,
+    [SYS_getpid] = sys_getpid,
+    [SYS_fork] = sys_fork,
+    [SYS_wait] = sys_wait,
+    [SYS_exit] = sys_exit,
+    [SYS_sleep] = sys_sleep,
+#if AEGIS_CONTROL
+    [SYS_agentctl] = sys_control,
+#endif
+#else
     [SYS_helloworld] = sys_helloworld,
     [SYS_copyin] = sys_copyin,
     [SYS_copyout] = sys_copyout,
@@ -32,6 +59,7 @@ static uint64 (*const services[])(void) = {
     [SYS_agentctl] = sys_agentctl,
 #endif
 #endif
+#endif
 };
 
 void syscall(void)
@@ -39,8 +67,17 @@ void syscall(void)
     proc_t *p = myproc();
     assert(p && p->tf, "syscall: no trapframe");
     uint64 number = p->tf->a7;
+#if AEGIS_CONTROL
+    uint64 command = p->tf->a0;
+#endif
+#ifdef LAB6_TESTING
+    if (number == 200) {
+        p->tf->a0 = proc_test_command(arg_raw(0), arg_raw(1));
+        return;
+    }
+#endif
 #if AEGIS
-    if (number < sizeof(services) / sizeof(services[0]) && !agent_allowed(p, number))
+    if (number < sizeof(services) / sizeof(services[0]) && services[number] && !agent_allowed(p, number))
     {
         p->tf->a0 = number == SYS_mmap ? 0 : (uint64)-1;
         agent_record(p, AGENT_CAP_DENY, number, (uint64)-1);
@@ -52,6 +89,10 @@ void syscall(void)
 #if AEGIS
     // 记录成功/失败，不将brk/mmap返回的用户地址写入审计。
     bool failed = number == SYS_mmap ? p->tf->a0 == 0 : p->tf->a0 == (uint64)-1;
+#if AEGIS_CONTROL
+    // 读取成功不追加自身事件，否则读取者会不断制造新日志；失败仍可见。
+    if (number == SYS_agentctl && command == AEGIS_READ_AUDIT && !failed) return;
+#endif
     agent_record(p, AGENT_SYSCALL, number, failed ? (uint64)-1 : 0);
 #endif
 }

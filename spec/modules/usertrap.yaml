@@ -27,12 +27,12 @@ functions:
     - user_vector 已恢复内核页表、进程内核栈和 hart ID；trap 来自 U-mode，全局 SIE 关闭，当前 cpu.proc 与 trapframe 有效。
     effects:
     - 将 stvec 切回 kernel_vector，并将 sepc 保存到 proc.tf 的 user_to_kern_epc；不解引用已失效的 a0 虚拟地址。
-    - U-mode ecall（cause=8）将保存 PC 前进4字节，按 a7 分派；SYS_helloworld 输出 proczero: hello world! 并在 a0 返回0，未知号返回-1。
+    - U-mode ecall保存PC前进4字节，按当前LAB6模式的a7编号分派；未知编号返回-1。
     - cause=5 的异步时钟和 cause=9 的外部中断复用已有设备处理，不改变用户 PC；UART 输入由 boot_hartid 接收，以覆盖用户态中断路径。
     - U-mode ecall先将保存PC加4再调用统一syscall，有界分发将返回值写a0；测试镜像可识别98/99探针。
-    - load/store缺页且地址处于尚未映射的合法栈区时一次补齐所有中间页，成功后更新ustack_npage并重试原PC；失败proc_return。
+    - load/store缺页且地址处于尚未映射的合法栈区时一次补齐所有中间页，成功后更新ustack_npage并重试原PC；LAB6失败proc_exit(-1)，历史模式proc_return。
     post:
-    - 合法系统调用/中断/栈增长恢复用户现场；未知调用返回-1，其他用户异常经proc_return清理全部动态资源并保持内核运行。
+    - 合法调用/中断/栈增长恢复用户；LAB6用户故障exit(-1)成为ZOMBIE，由wait回收；其他进程继续。LAB6=0保留历史清理路径。
   void trap_user_return(void):
     pre:
     - S-mode、内核页表生效，cpu.proc 和全部用户映射已就绪，不持有锁；proc.tf 通过物理地址的恒等映射可访问。
@@ -54,10 +54,12 @@ functions:
     - 本入口不返回；下一次用户 trap 由 user_vector 在同一 trapframe 上重新保存现场。
 lab5_delta:
 - ecall推进epc一次后调用统一syscall；仅load/store缺页落在合法未映射栈区时扩栈并重试，其他用户异常沿用proc_return清理。
-
 lifecycle_delta:
 - PROC_LIFECYCLE=1时不可恢复故障经proc_return以状态-1进入proc_exit，仅结束当前任务；返回用户态清零FS/VS，不支持未保存的浮点/向量现场。
 - PROC_TEST镜像的调用200仅用于分配故障注入；默认及非测试生命周期镜像不存在该入口。
-
 preempt_delta:
 - PROC_PREEMPT=1要求PROC_LIFECYCLE=1；用户timer分支在timer_interrupt_handler释放锁后调用proc_timer_tick，suspend前完整整数现场和epc已保存在当前任务trapframe；内核timer不触发调度。
+lab6_delta:
+- ecall保存用户PC、只加4一次，开中断执行syscall，返回前关中断。
+- 用户timer处理后yield；合法栈增长仍重试原PC；非法用户访问exit(-1)，其他进程继续。
+- 每次用户返回重填kernel_hartid/kernel_sp/satp，FS/VS关闭，不跨进程共享浮点/向量状态。

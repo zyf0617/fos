@@ -68,14 +68,7 @@ def run(target, logfile):
 
 
 def source_digest():
-    paths = [*sorted((lab5.ROOT / 'src').rglob('*')),
-             *[lab5.ROOT / name for name in ['Makefile', 'common.mk', 'kernel.ld', 'user.ld',
-                                            'tests/agent_bench.c', 'tests/bench_agent.py']]]
-    digest = hashlib.sha256()
-    for path in paths:
-        if path.is_file():
-            digest.update(str(path.relative_to(lab5.ROOT)).encode() + b'\0' + path.read_bytes())
-    return digest.hexdigest()
+    return lab5.source_fingerprint('tests/agent_bench.c', 'tests/bench_agent.py')
 
 
 def main():

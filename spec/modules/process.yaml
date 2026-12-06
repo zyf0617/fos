@@ -6,17 +6,24 @@ owns:
 - src/kernel/proc/swtch.S
 - src/kernel/proc/type.h
 - src/kernel/proc/method.h
+- src/kernel/proc/scheduler.c
 state:
-  cpus: 每hart的当前进程指针与保存的内核上下文；由OpenSBI交付并写入tp的hart ID索引，有效范围为0..NCPU-1。
-  proczero: 默认课程路径的唯一用户进程，拥有用户页表、trapframe、用户代码页和栈页；使用预先映射的 KSTACK(0)。
+  cpus: 每hart当前proc、scheduler上下文、noff及origin（即intena）；myproc临时关中断读取；进程可迁移。
+  proczero: LAB6的PID1首进程及孤儿收养者；默认死亡保留ZOMBIE槽。LAB6_REAPER=1时受wait_lock保护，首进程退出即置NULL，不指向未来复用的槽。LAB6=0保留历史资源构造路径。
+  orphan_reap_pending: LAB6_REAPER的原子提示位；在wait_lock下标记/消费。调度器无当前进程且不持槽锁时处理，扫描时按wait_lock→槽锁回收parent=NULL的ZOMBIE。
   context_t: 依次为 ra、sp、s0..s11 的 64 位槽；C 与 swtch 汇编布局一致。
   user_trapframe_t: 288 字节：前五槽为 kernel_satp/kernel_sp/kernel_trap/epc/kernel_hartid，其后按给定头文件排列全部用户整数寄存器；a0 偏移112，t6偏移280。
   trapframe_alias: trapframe 页在用户页表中以 TRAPFRAME 出现（RW，不含 PTE_U）；内核页表不映射 TRAPFRAME，内核经恒等映射以物理地址访问同一页，proc.tf 保存该内核可见地址。
+  proc_list: 32个proc_slot_t；资源proc_t与锁/状态/parent/channel/pid/exit_code分开。状态UNUSED/EMBRYO/SLEEPING/RUNNABLE/RUNNING/ZOMBIE。
+  wait_lock: 父子关系及wait条件检查至睡眠的同步锁；先于任何进程锁。
 rules:
 - 首进程构造完成前不得发布为运行状态；失败不留下半初始化进程。
 - 虚拟地址零页不映射；TRAMPOLINE RX 和 TRAPFRAME RW 不含 PTE_U；用户代码 RXU、栈 RWU。
-- 默认课程路径不引入多进程scheduler；PROC_LIFECYCLE扩展见lifecycle.yaml；首进程通过 swtch 与 trap_user_return 首次进入用户态。
-- cpu.proc 只在页表、trapframe、用户栈与代码页全部就绪后写入一次；默认课程路径仅boot_hartid发布并运行proczero；扩展路径在同一hart上按槽切换。
+- LAB6默认多hart调度；PROC_LIFECYCLE只用于LAB6=0预研扩展。
+- cpu.proc只在scheduler持槽锁时绑定，切回scheduler后清零；同一槽不可同时在两个hart运行。
+- 只有wait成功copyout后回收ZOMBIE资源；EMBRYO失败可立即回滚；每槽内核栈不释放。
+- LAB6_REAPER只例外处理无父ZOMBIE；不得抢走存活父进程的退出记录。必须等退出进程跨swtch将槽锁交回scheduler并清空cpu.proc后才能取得槽锁销毁资源；不创建额外进程或授予管理身份。
+- proc_sched只持自身槽锁且noff=1、SIE=0、state!=RUNNING；恢复后重读mycpu并恢复origin，禁止恢复原hart的tp。
 functions:
   cpu_t *mycpu(void):
     pre:
@@ -27,9 +34,10 @@ functions:
   proc_t *myproc(void):
     pre:
     - 当前在S-mode，tp 保存有效 hart ID。
-    effects: []
+    effects:
+    - push_off读取当前hart的proc，再pop_off恢复原中断嵌套。
     post:
-    - 返回当前 hart 的进程指针，允许 NULL；默认路径只在首进程构造后发布；扩展路径只在boot hart关中断时按槽更新，不发生迁移。
+    - 返回当前进程，scheduler为NULL；取得指针后当前进程对象在本执行流生命周期内稳定。
   pgtbl_t proc_pgtbl_init(uint64 trapframe):
     pre:
     - trapframe 为独占、页对齐的已分配内核物理页；物理分配器与 trampoline 已初始化。
@@ -56,16 +64,13 @@ functions:
     - 动态资源与组预留归还；全零PCB可以重复调用，运行层须另行管理内核栈及进程槽位。
   void proc_make_first(void):
     pre:
-    - boot_hartid 在 S-mode 执行，内核页表、KSTACK(0)、内存和 trap 已就绪；无已发布用户进程。
-    - initcode 是从 USER_BASE 链接的平坦二进制，大小非零且不超过一页。
+    - 启动hart内核页表/内存/trap就绪；initcode非空不超过一页。
     effects:
-    - 构造临时 PCB，分配内核 trapframe 与用户页表、代码页、栈页；代码为 RXU，栈为 RWU，用户零页不映射。
-    - 设置 pid=0、heap_top=USER_BASE+PGSIZE、ustack_npage=1；初始用户 PC=USER_BASE、sp=TRAPFRAME。
-    - ctx.ra 为 trap_user_return，ctx.sp 为 KSTACK(0)+PGSIZE；关中断后仅在所有资源完整时发布 cpu.proc，并通过 swtch 保存 CPU 上下文及启动进程。
+    - 完整构造RXU代码、RWU栈、trapframe及页表；可选附着启动组。
+    - LAB6通过proc_publish_first移交资源并设置PID1、proc_return/独立内核栈，发布RUNNABLE；返回main进入scheduler。
     post:
-    - 用户以独立页表和栈执行；默认路径正常用户循环期间本函数不返回；生命周期扩展在全部任务退出后返回。
-    - 构造失败回收全部临时页，cpu.proc 保持 NULL，报告失败并返回内核主循环；不 panic。
-    - 用户故障后恢复CPU上下文，清空cpu.proc，经uvm_destroy_pgtbl及节点池回收所有动态资源，trapframe恰好释放一次；启动预分配内核栈保留。
+    - 创建失败清理临时资源后panic，表示无法启动；其他hart可继续扫描，不能看到半成品。
+    - LAB6=0沿用历史直接运行/故障回收或可选单hart生命周期。
   void swtch(context_t *old, context_t *new):
     pre:
     - old/new 是互不重叠的可读写有效 context_t；目标 sp/ra 有效。
@@ -75,13 +80,121 @@ functions:
     - 保存当前 ra/sp/s0..s11 到 old，恢复 new 对应寄存器，经恢复的 ra 继续；old 将来被恢复时，本次调用才继续返回。
   void proc_return(void):
     pre:
-    - S-mode、内核页表生效，当前 hart 存在已发布用户进程；不持有锁。
+    - LAB6首次运行：scheduler持当前槽锁、noff=1、SIE=0。
     effects:
-    - 关闭中断，通过 swtch 保存进程内核上下文并恢复首进程创建前的 CPU 上下文。
+    - 调用proc_first_return，释放跨swtch交付的槽锁，fence.i后trap_user_return。
     post:
-    - 不再恢复故障用户执行，默认路径由恢复后的proc_make_first清理；生命周期扩展以状态-1进入proc_exit并在调度栈上回收；本入口不返回。
+    - 进入用户态且不返回；用户错误另走proc_exit(-1)。LAB6=0保留历史故障入口。
+  void proc_init(void):
+    pre:
+    - 启动hart单次，其他hart尚未访问进程表。
+    effects:
+    - 初始化PID/wait/所有槽锁，PID从1开始；不清零cpus中断记账。
+    post:
+    - 槽为UNUSED；允许各hart扫描调度。
+  proc_t *proc_alloc(void):
+    pre:
+    - 进程表已初始化；调用者不持其他进程锁或wait_lock。
+    effects:
+    - 扫描槽并加锁，预留UNUSED为EMBRYO；pid_lock下分配正PID。
+    post:
+    - 成功返回全零资源对象，所属槽锁保持持有；资源构造由调用者完成；无槽/PID耗尽返回NULL且不留锁。
+  void proc_free(proc_t *p):
+    pre:
+    - 持目标槽锁；EMBRYO或ZOMBIE且不在任何hart运行；ZOMBIE还须持wait_lock。
+    effects:
+    - 统一释放资源/组预留，清理PID/状态/通道及父指针；保留锁与内核栈。
+    post:
+    - 槽变UNUSED、仍持槽锁；资源对象全零。
+  void proc_publish_first(proc_t *initial):
+    pre:
+    - 启动hart持有已完整构造的临时initial且尚无首进程。
+    effects:
+    - 申请首槽，移动initial资源，proczero指向首槽；设置PID1/独立内核栈/ctx.ra=proc_return；发布RUNNABLE并解锁。
+    post:
+    - initial全零，不直接切换执行流。
+  void proc_scheduler(void):
+    pre:
+    - 每启用hart本地trap/页表已就绪；noff=0、cpu.proc=NULL。
+    effects:
+    - 开中断循环扫描，持槽锁将RUNNABLE置RUNNING并绑定cpu.proc，swtch；切回后清cpu.proc并解锁。LAB6_REAPER按提示在无当前进程的调度栈处理无父僵尸，即使最后用户进程退出也能完成回收。
+    post:
+    - 永不返回；不持槽锁跨越无关操作；同一进程至多一个hart运行。
+  void proc_sched(void):
+    pre:
+    - 当前进程；仅持自身槽锁、noff=1、SIE=0；状态不是RUNNING。
+    effects:
+    - 保存origin，swtch至本hart调度栈；恢复后重读mycpu并还原origin。
+    post:
+    - 恢复时当前槽RUNNING、cpu.proc正确，持槽锁且noff=1；可能已迁移。
+  void proc_yield(void):
+    pre:
+    - 当前进程RUNNING且没有自旋锁；调用上下文允许切换。
+    effects:
+    - 持自身锁，变RUNNABLE，proc_sched后释放锁。
+    post:
+    - 进程稍后继续，整数现场和调用栈保留。
+  uint64 proc_fork(void):
+    pre:
+    - 当前进程独占自身资源；可睡眠系统调用上下文，不持锁。
+    effects:
+    - 预留EMBRYO，复制独立地址空间、trapframe及mmap；子a0=0。
+    - 先释放子锁，再按wait_lock→子锁次序建立parent并完整发布。
+    post:
+    - 父返回子PID；子从ecall后的PC恢复并返回0；无槽/分配/预算失败返回-1且回滚。
+  void proc_sleep(void *channel, spinlock_t *lock):
+    pre:
+    - 当前RUNNING，持条件锁；条件锁不是本槽锁，切换时只允许本槽锁。
+    effects:
+    - 先拿本槽锁，再放条件锁；设置channel/SLEEPING并proc_sched。
+    - 恢复清通道、释放槽锁、重新获取条件锁。
+    post:
+    - 返回时条件锁重新持有，调用者循环重查条件；避免检查至睡眠之间丢失唤醒。
+  void proc_wakeup(void *channel):
+    pre:
+    - 可在中断中调用；若由条件修改触发，持相同条件锁；不得持其他进程锁。
+    effects:
+    - 遍历除当前进程外的槽，分别加锁，将匹配channel的SLEEPING变RUNNABLE。
+    post:
+    - 唤醒全部匹配者，不保证立即运行或已经获得资源。
+  void proc_try_wakeup(proc_t *p):
+    pre:
+    - 持wait_lock，不持目标进程锁。
+    effects:
+    - 持目标槽锁，若在自己槽通道上SLEEPING则置RUNNABLE。
+    post:
+    - 仅用于父进程wait条件的通知。
+  void proc_reparent(proc_t *p):
+    pre:
+    - 持wait_lock，不持进程锁。
+    effects:
+    - 所有直接子进程的parent改为proczero；正常首进程需要时被唤醒。增强模式中首进程死亡后proczero=NULL，标记scheduler待回收提示。
+    post:
+    - 默认死亡首进程仍为收养目标；增强模式不保留指向已释放或未来复用槽的父指针。
+  void proc_exit(uint64 code):
+    pre:
+    - 当前进程，不持锁；正常退出/用户故障均可调用。
+    effects:
+    - wait_lock下增强模式先撤销退出首进程的收养身份，再过继并通知父进程，然后持自身锁记录低32位状态并置ZOMBIE；无父退出标记待回收，释放wait_lock后proc_sched。
+    post:
+    - 不返回；默认保留用户动态资源直到wait、首进程至重启；增强模式无父ZOMBIE在安全切出后由scheduler销毁，页/页表/trapframe/mmap节点与组预算全部归还。
+  uint64 proc_wait(uint64 address):
+    pre:
+    - 当前进程，不持锁。
+    effects:
+    - wait_lock下扫描直接子进程，持子锁检查ZOMBIE；可选copyout恰好sizeof(int)，成功后proc_free。
+    - 有孩子而无僵尸则在自己的槽通道睡眠；持wait_lock协调exit。
+    post:
+    - 成功返回PID；无孩子/坏地址为-1；copyout失败可能留前缀但不消费僵尸，可重试。
+  uint64 proc_fork_to_group(struct agent_group *group):
+    pre:
+    - AEGIS_CONTROL；当前首进程manager，控制层pin稳定持有目标组。
+    effects:
+    - 复用fork_into，向目标组预留数据页和成员；发布前子管理权为false。
+    post:
+    - 成功父返回子PID，子返回0；拒绝/资源不足为-1且不发布半成品。
 lab5_delta:
 - proc新增mmap头指针；成功构造后发布；故障清理递归回收所有用户页和mmap节点，再单独归还trapframe；启动预分配内核栈保留。
-
 group_clone_delta:
-- AGENT_SCHED时proc_clone_resources_to_group由可信管理入口指定目标组，源稳定持有，向目标预留实际叶页数；复用同一复制/回滚实现，普通clone仍继承源组。
+- AGENT_SCHED或AEGIS_CONTROL使用proc_clone_resources_to_group，源稳定持有，目标组由控制层pin保证寿命；预留/复制/回滚复用同一实现。
+- AEGIS_CONTROL只有首进程槽manager=true；proc_alloc总将新槽manager置false；普通fork和指定组派生都不继承管理权。

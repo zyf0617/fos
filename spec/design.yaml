@@ -1,7 +1,7 @@
 system:
-  name: xv6教学内核Lab5
+  name: xv6教学内核Lab6
   language: C与RISC-V汇编
-  stage: 用户虚拟内存与系统调用
+  stage: 可抢占多进程调度与生命周期
 machine:
   model: QEMU virt（默认）或StarFive VisionFive2（JH7110）
   default_platform: qemu
@@ -12,8 +12,9 @@ machine:
   harts:
     default: 2
     allowed:
+    - 1
     - 2
-    scope: 仅描述QEMU运行核数，CPUNUM固定为2；VF2的hart_slots由学生查阅手册或DTB后填写，不是QEMU运行核数。
+    scope: QEMU CPUNUM=1/2同步设置NCPU；VF2沿用物理hart1..4及5个槽。
   platforms:
     qemu:
       ram_base: 2147483648
@@ -37,21 +38,27 @@ machine:
       timebase_hz: 4000000
       validation: 参考平台配置；启动前须核对板卡DTB/保留区，实板未验收
 rules:
-- 本规范定义阶段需求，源码与旧文本的差异按本规范修正。
-- 沿用Lab4内核内存、锁、trap及上下文切换；Lab5首用户进程由boot_hartid直接swtch，辅助hart留在内核。
-- 进程地址空间以heap_top、ustack_npage和mmap链描述，元数据只在映射操作成功后发布。
-- 用户输入或资源不足返回服务失败；无法恢复的用户异常停止该用户程序；内核不变量错误panic。
-- 映射修改失败保留操作前映射及元数据并回收临时资源；用户copy失败允许目标已有前缀。
-- AEGIS=1可选接入agent模块的组归属、用户页预算、syscall允许集合及审计；默认AEGIS=0保留课程执行路径。
+- 本规范是当前默认LAB6=1路径；历史LAB6=0与可选预研生命周期保留各自ABI。
+- 各启用hart进入scheduler；启动hart创建并发布PID1首进程，辅助hart可在其发布前空转扫描。
+- wait_lock保护父子关系；每槽锁保护状态、发布及跨swtch交接；资源对象与调度锁分开存储，回滚不清锁。
+- 同一进程至多在一个hart运行；内核和用户timer路径安全抢占；内核tp始终为当前hart编号。
+- 进程正常退出/用户故障都进入ZOMBIE；wait成功复制int32状态后回收。首进程ZOMBIE保留到重启，其他进程继续。
+- LAB6_REAPER=1时，首进程退出在wait_lock下撤销收养身份，已有及后续孤儿使用NULL父指针；scheduler在切出进程后回收无父ZOMBIE，包括已退出首进程。存活父进程的子进程仍由wait回收，不继承首进程管理权。
+- 普通用户错误和fork资源不足不panic；无法启动首进程及内核不变量错误panic。
+- 映射失败保留原元数据并回收临时资源；copy失败可留前缀，wait失败保留僵尸。
+- 仅boot_hartid更新共享ticks；延续Lab5任选启动hart约定，避免VF2固定hart0。
 extensions:
   AGENT_SCHED: 默认0；1要求AEGIS及抢占生命周期，启用首进程组管理与组间加权、组内轮转
   PROC_LIFECYCLE: 默认0；1启用lifecycle.yaml的fork/exit/wait/yield/getpid；不代表课程Lab6完成
   PROC_PREEMPT: 默认0；1要求生命周期扩展，用户timer返回前按槽循环RR抢占，内核仍不可抢占
+  LAB6: 默认1；课程1–10号ABI、32槽、多hart抢占、sleep/wakeup/睡眠锁。与旧生命周期/测试镜像互斥。
+  LAB6_REAPER: 默认0，要求LAB6=1；scheduler自动回收无父僵尸，build-contest/run-contest启用。关闭时保留课程首进程ZOMBIE约定。
+  AEGIS: 默认0；LAB6中可选继承页预算、成员及1–10服务门禁/审计；原组加权调度仍使用LAB6=0。
+  AEGIS_CONTROL: 默认0；1要求LAB6=1 AEGIS=1，11号agentctl：创建、指定组派生、查询、收紧、删除及有界审计读取。首进程管理权不继承。
 non_goals:
-- 默认Lab5路径的调度器与多进程生命周期
-- 默认Lab5路径的fork/wait；所有路径的exec与文件系统
-- 通过兼容层保留旧接口或编译器访问顺序规避缺页问题
-- HAL、设备框架、完整DTB解析、存储驱动及裸扇区烧录；不构建或刷写OpenSBI/U-Boot。
+- exec、文件系统、信号、写时复制、用户浮点/向量上下文及公平性保证。
+- 默认课程模式下的首进程故障恢复；用户态init重启、管理员继任及任务自动重启。
+- VF2实板未连接时的运行验收。
 mechanisms:
 - 用户页表权限验证及逐页copyin、copyout、copyinstr
 - brk控制连续堆，load/store缺页补齐合法栈范围内的连续页面
@@ -59,3 +66,6 @@ mechanisms:
 - 用户页表独立复制与按所有权销毁
 - a7编号及a0至a5参数的有界系统调用表
 - 明确链接main到用户镜像基址，trampoline完成用户和内核上下文切换
+- 每槽独立guard内核栈、EMBRYO发布、跨hart锁交接。
+- 通道睡眠唤醒、tick等待、睡眠锁；fork/exit/wait32位退出码。
+- 可选多核竞赛控制平面，固定组注册表与pin保护组寿命，组级页/成员配额与安全审计。

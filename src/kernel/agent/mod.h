@@ -2,7 +2,11 @@
 #include "../proc/mod.h"
 
 #define AGENT_AUDIT_CAPACITY 64
-#if AGENT_SCHED
+#if AEGIS_CONTROL
+#define AGENT_SYSCALL_MASK 4094ul
+#elif LAB6
+#define AGENT_SYSCALL_MASK 2046ul
+#elif AGENT_SCHED
 #define AGENT_SYSCALL_MASK 16383ul
 #elif PROC_LIFECYCLE
 #define AGENT_SYSCALL_MASK 8191ul
@@ -10,8 +14,9 @@
 #define AGENT_SYSCALL_MASK 255ul
 #endif
 enum { AGENT_ATTACH = 1, AGENT_DETACH, AGENT_SYSCALL,
-       AGENT_CAP_DENY, AGENT_QUOTA_DENY, AGENT_FAULT, AGENT_ALLOC_FAIL, AGENT_PROCESS_EXIT };
-enum { AGENT_ALLOC_STAGE = 1, AGENT_ALLOC_DATA, AGENT_ALLOC_TABLE };
+       AGENT_CAP_DENY, AGENT_QUOTA_DENY, AGENT_FAULT, AGENT_ALLOC_FAIL, AGENT_PROCESS_EXIT,
+       AGENT_POLICY_UPDATE, AGENT_GROUP_CREATE, AGENT_GROUP_REMOVE };
+enum { AGENT_ALLOC_STAGE = 1, AGENT_ALLOC_DATA, AGENT_ALLOC_TABLE, AGENT_ALLOC_CLONE };
 
 typedef struct agent_group {
     spinlock_t lock;
@@ -51,6 +56,7 @@ int agent_restrict(agent_group_t *g, uint64 pages, uint64 processes, uint64 sysc
 int agent_charge(pgtbl_t root, uint64 pages);
 void agent_uncharge(pgtbl_t root, uint64 pages);
 void agent_allocation_failed(pgtbl_t root, uint64 reason);
+void agent_clone_allocation_failed(agent_group_t *group, int pid);
 bool agent_allowed(proc_t *p, uint64 number);
 void agent_record(proc_t *p, uint64 kind, uint64 detail, uint64 result);
 uint32 agent_audit_read(uint64 after, agent_event_t *out, uint32 capacity, uint64 *lost);
@@ -71,4 +77,10 @@ int agent_managed_remove(uint64 id);
 int agent_set_weight(agent_group_t *g, uint64 weight);
 void agent_get_info(agent_group_t *g, agent_info_t *out);
 int agent_managed_list(agent_group_t **out);
+#endif
+
+#if AEGIS_CONTROL
+#include "../../user/agent_control_abi.h"
+void agent_control_init(agent_group_t *root);
+uint64 agent_control(uint64 command, uint64 value, uint64 argument);
 #endif

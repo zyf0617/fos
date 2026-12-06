@@ -5,12 +5,54 @@ $(error unsupported PLATFORM: $(PLATFORM))
 endif
 endif
 CPUNUM ?= 2
+ifneq ($(CPUNUM),1)
 ifneq ($(CPUNUM),2)
-$(error Lab 5 QEMU requires CPUNUM=2)
+$(error CPUNUM must be 1 or 2)
+endif
 endif
 # 引入通用配置文件
 include common.mk
 .DEFAULT_GOAL := build
+
+# Lab6默认；历史镜像/预研扩展继续使用旧ABI。
+LAB6 ?= $(if $(filter 1,$(TESTING) $(LAB5_TEST) $(AGENT_TEST) $(AGENT_BENCH) $(PROC_LIFECYCLE)),0,1)
+LAB6_TEST ?= 0
+LAB6_REAPER ?= 0
+ifneq ($(LAB6_REAPER),0)
+ifneq ($(LAB6_REAPER),1)
+$(error LAB6_REAPER must be 0 or 1)
+endif
+ifneq ($(LAB6),1)
+$(error LAB6_REAPER requires LAB6=1)
+endif
+endif
+ifneq ($(LAB6),0)
+ifneq ($(LAB6),1)
+$(error LAB6 must be 0 or 1)
+endif
+endif
+ifeq ($(LAB6),1)
+ifneq ($(filter 1,$(TESTING) $(LAB5_TEST) $(AGENT_TEST) $(AGENT_BENCH) $(PROC_LIFECYCLE)),)
+$(error LAB6 cannot be combined with legacy test or lifecycle modes)
+endif
+else
+ifneq ($(CPUNUM),2)
+$(error Lab 5 QEMU requires CPUNUM=2)
+endif
+endif
+CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST) -DLAB6_REAPER=$(LAB6_REAPER)
+ifeq ($(PLATFORM),qemu)
+CFLAGS += -DNCPU=$(CPUNUM)
+endif
+ifneq ($(LAB6_TEST),0)
+ifneq ($(LAB6_TEST),1)
+$(error LAB6_TEST must be 0 or 1)
+endif
+ifneq ($(LAB6),1)
+$(error LAB6_TEST requires LAB6=1)
+endif
+CFLAGS += -DLAB6_TESTING
+endif
 
 PROC_LIFECYCLE ?= 0
 PROC_TEST ?= 0
@@ -89,6 +131,43 @@ $(error AEGIS_AUDIT_SUCCESS must be 0 or 1)
 endif
 endif
 CFLAGS += -DAEGIS=$(AEGIS) -DAEGIS_AUDIT=$(AEGIS_AUDIT) -DAEGIS_AUDIT_SUCCESS=$(AEGIS_AUDIT_SUCCESS)
+AEGIS_CONTROL ?= 0
+AEGIS_DEMO ?= 0
+CONTROL_TEST ?= 0
+ifneq ($(AEGIS_CONTROL),0)
+ifneq ($(AEGIS_CONTROL),1)
+$(error AEGIS_CONTROL must be 0 or 1)
+endif
+ifneq ($(LAB6):$(AEGIS),1:1)
+$(error AEGIS_CONTROL requires LAB6=1 AEGIS=1)
+endif
+endif
+ifneq ($(AEGIS_DEMO),0)
+ifneq ($(AEGIS_DEMO),1)
+$(error AEGIS_DEMO must be 0 or 1)
+endif
+ifneq ($(AEGIS_CONTROL),1)
+$(error AEGIS_DEMO requires AEGIS_CONTROL=1)
+endif
+endif
+ifneq ($(CONTROL_TEST),0)
+ifneq ($(CONTROL_TEST),1)
+$(error CONTROL_TEST must be 0 or 1)
+endif
+ifneq ($(AEGIS_CONTROL),1)
+$(error CONTROL_TEST requires AEGIS_CONTROL=1)
+endif
+endif
+ifneq ($(filter 1,$(CONTROL_TEST) $(AEGIS_DEMO)),)
+ifneq ($(filter 1,$(LAB6_TEST) $(TESTING) $(LAB5_TEST) $(PROC_TEST) $(RR_TEST) $(GROUP_TEST) $(AGENT_TEST) $(AGENT_BENCH)),)
+$(error control/demo cannot be combined with other test images)
+endif
+ifeq ($(CONTROL_TEST):$(AEGIS_DEMO),1:1)
+$(error control test and demo are separate images)
+endif
+endif
+CFLAGS += -DAEGIS_CONTROL=$(AEGIS_CONTROL) -DAEGIS_DEMO=$(AEGIS_DEMO) -DCONTROL_TEST=$(CONTROL_TEST)
+
 ifneq ($(AGENT_SCHED),0)
 ifneq ($(AGENT_SCHED),1)
 $(error AGENT_SCHED must be 0 or 1)
@@ -204,6 +283,17 @@ ifeq ($(GROUP_TEST),1)
 UserSourceFile = tests/group_user.c tests/rr_context.S
 endif
 
+ifeq ($(LAB6_TEST),1)
+UserSourceFile = tests/lab6_user.c tests/rr_context.S
+endif
+
+ifeq ($(CONTROL_TEST),1)
+UserSourceFile = tests/control_user.c
+endif
+ifeq ($(AEGIS_DEMO),1)
+UserSourceFile = demos/aegis_control.c
+endif
+
 # 生成目标文件（.o）路径列表
 KernelOBJ = $(patsubst $(KernelPath)/%.S, $(TARGET)/kernel/%.o, $(filter %.S, $(KernelSourceFile)))
 KernelOBJ += $(patsubst $(KernelPath)/%.c, $(TARGET)/kernel/%.o, $(filter %.c, $(KernelSourceFile)))
@@ -231,6 +321,24 @@ endif
 ifeq ($(GROUP_TEST),1)
 UserOBJ = $(TARGET)/user/group_user.o $(TARGET)/user/rr_context.o
 endif
+
+ifeq ($(LAB6_TEST),1)
+UserOBJ = $(TARGET)/user/lab6_user.o $(TARGET)/user/rr_context.o
+endif
+
+$(TARGET)/user/lab6_user.o: tests/lab6_user.c | $(TARGET)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+ifeq ($(CONTROL_TEST),1)
+UserOBJ = $(TARGET)/user/control_user.o
+endif
+ifeq ($(AEGIS_DEMO),1)
+UserOBJ = $(TARGET)/user/aegis_control.o
+endif
+$(TARGET)/user/control_user.o: tests/control_user.c | $(TARGET)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(TARGET)/user/aegis_control.o: demos/aegis_control.c | $(TARGET)
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 # QEMU模拟器配置
 QEMU     = qemu-system-riscv64  # 指定QEMU程序
@@ -358,7 +466,10 @@ clean:
 	rm -f $(InitcodeHeader)
 
 # Lab4完整验收与保留的Lab3内核态基线。
-test: test-lab5
+test: test-lab6
+
+test-lab6:
+	python3 tests/test_lab6.py
 
 test-lab5:
 	python3 tests/test_lab5.py
@@ -390,7 +501,7 @@ test-process:
 bench-agent:
 	python3 tests/bench_agent.py
 
-.PHONY: build run clean debug test test-lab3 test-lab4 test-lab5 test-agent test-process test-rr test-groups build-aegis run-aegis bench-agent
+.PHONY: build run clean debug test test-lab6 test-lab3 test-lab4 test-lab5 test-agent test-process test-rr test-groups build-aegis run-aegis bench-agent
 
 # 配置变化也必须重编译，避免测试宏或用户入口混入另一种镜像。
 $(TARGET)/build-config: FORCE | $(TARGET)
@@ -407,3 +518,12 @@ CONFIG_CHANGED := $(shell printf '%s\n' '$(CC)' '$(LD)' '$(OBJCOPY)' '$(CFLAGS)'
 ifeq ($(CONFIG_CHANGED),yes)
 $(KernelOBJ) $(UserOBJ) $(ELFUser) $(NakedUser) $(InitcodeHeader) $(ELFKernel) $(KERNEL_LD): FORCE
 endif
+
+# New Lab6 multi-hart competition path; old run-aegis remains the legacy group scheduler.
+build-contest:
+	$(MAKE) build LAB6=1 LAB6_REAPER=1 AEGIS=1 AEGIS_CONTROL=1 AEGIS_DEMO=1 TARGET=target/contest/$(PLATFORM)
+run-contest:
+	$(MAKE) run LAB6=1 LAB6_REAPER=1 AEGIS=1 AEGIS_CONTROL=1 AEGIS_DEMO=1 TARGET=target/contest/$(PLATFORM)
+test-control:
+	python3 tests/test_control.py
+.PHONY: build-contest run-contest test-control

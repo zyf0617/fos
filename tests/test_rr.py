@@ -51,15 +51,9 @@ def main():
         result = subprocess.run(['make', '--no-print-directory', 'build', *options], cwd=lab5.ROOT,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert result.returncode, options
-    tracked = sorted(lab5.ROOT.glob('src/**/*'))
-    tracked += [lab5.ROOT / p for p in ['Makefile', 'common.mk', 'kernel.ld', 'user.ld',
-                'tests/rr_user.c', 'tests/rr_context.S', 'tests/test_rr.py', 'tests/test_lab5.py']]
-    digest = hashlib.sha256()
-    for p in tracked:
-        if p.is_file():
-            digest.update(str(p.relative_to(lab5.ROOT)).encode() + b'\0' + p.read_bytes() + b'\0')
+    digest = lab5.source_fingerprint('tests/rr_user.c', 'tests/rr_context.S', 'tests/test_rr.py')
     report = {'scope': 'QEMU boot-hart user-mode timer preemption; no kernel preemption/SMP/fairness benchmark',
-              'result': 'PASS', 'source_sha256': digest.hexdigest(),
+              'result': 'PASS', 'source_sha256': digest,
               'negative_control': 'serial execution confirmed', 'identical_user_image': True,
               'results': results}
     (lab5.OUT / 'rr-summary.json').write_text(json.dumps(report, indent=2) + '\n')

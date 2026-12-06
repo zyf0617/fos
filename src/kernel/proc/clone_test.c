@@ -152,6 +152,8 @@ void proc_clone_self_test(void)
 #if AEGIS
         assert(group.pages == 8 && group.processes == 1 && src.agent_pages == 8,
                "clone test: reservation rollback leak");
+        assert(group.allocation_failed == (uint64)failures && !group.quota_denied,
+               "clone test: physical failure accounting");
 #endif
         if (completed) break;
     }
@@ -165,10 +167,14 @@ void proc_clone_self_test(void)
     check_empty(&dst);
     for (uint32 i = 0; i < count; i++) mmap_region_free(held[i]);
 #if AEGIS
+    assert(group.allocation_failed == (uint64)failures,
+           "clone test: node exhaustion counted as physical failure");
     assert(!agent_restrict(&group, 15, 2, 0) && proc_clone_resources(&dst, &src, 72) == -1 &&
            !agent_restrict(&group, 15, 1, 0) && proc_clone_resources(&dst, &src, 72) == -1 &&
            group.pages == 8 && group.processes == 1, "clone test: quota/member rejection");
     check_empty(&dst);
+    assert(group.allocation_failed == (uint64)failures && group.quota_denied == 2,
+           "clone test: quota versus physical failure counters");
 #endif
     assert(pmem_available(true) == k && pmem_available(false) == u && mmap_available() == nodes,
            "clone test: failure leaked resources");
