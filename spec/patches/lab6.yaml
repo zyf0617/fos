@@ -23,5 +23,3 @@ local_decisions:
 - QEMU 1/2覆盖遗留toolchain双hart限制。
 - proc_slot_t分离调度锁与独占资源，proc_alloc只预留EMBRYO，复制或首次构造准备资源后发布。
 - tick由boot_hartid更新而非写死hart0，延续已验收的平台启动约定。
-- 默认Lab6与预研组调度互斥，旧模式显式LAB6=0。
-- 2026-11-03按用户要求增加可选LAB6_REAPER=1：首进程退出后scheduler回收无父僵尸，正常父子wait语义不变；竞赛入口启用，默认课程首进程保留规则不变。新增正常/异常init退出、已有/后续孤儿、最后任务回收和管理槽复用权限验收。

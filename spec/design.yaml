@@ -38,26 +38,19 @@ machine:
       timebase_hz: 4000000
       validation: 参考平台配置；启动前须核对板卡DTB/保留区，实板未验收
 rules:
-- 本规范是当前默认LAB6=1路径；历史LAB6=0与可选预研生命周期保留各自ABI。
+- 本规范是当前默认LAB6=1路径；LAB6=0保留Lab 5 ABI。
 - 各启用hart进入scheduler；启动hart创建并发布PID1首进程，辅助hart可在其发布前空转扫描。
 - wait_lock保护父子关系；每槽锁保护状态、发布及跨swtch交接；资源对象与调度锁分开存储，回滚不清锁。
 - 同一进程至多在一个hart运行；内核和用户timer路径安全抢占；内核tp始终为当前hart编号。
 - 进程正常退出/用户故障都进入ZOMBIE；wait成功复制int32状态后回收。首进程ZOMBIE保留到重启，其他进程继续。
-- LAB6_REAPER=1时，首进程退出在wait_lock下撤销收养身份，已有及后续孤儿使用NULL父指针；scheduler在切出进程后回收无父ZOMBIE，包括已退出首进程。存活父进程的子进程仍由wait回收，不继承首进程管理权。
 - 普通用户错误和fork资源不足不panic；无法启动首进程及内核不变量错误panic。
 - 映射失败保留原元数据并回收临时资源；copy失败可留前缀，wait失败保留僵尸。
 - 仅boot_hartid更新共享ticks；延续Lab5任选启动hart约定，避免VF2固定hart0。
 extensions:
-  AGENT_SCHED: 默认0；1要求AEGIS及抢占生命周期，启用首进程组管理与组间加权、组内轮转
-  PROC_LIFECYCLE: 默认0；1启用lifecycle.yaml的fork/exit/wait/yield/getpid；不代表课程Lab6完成
-  PROC_PREEMPT: 默认0；1要求生命周期扩展，用户timer返回前按槽循环RR抢占，内核仍不可抢占
-  LAB6: 默认1；课程1–10号ABI、32槽、多hart抢占、sleep/wakeup/睡眠锁。与旧生命周期/测试镜像互斥。
-  LAB6_REAPER: 默认0，要求LAB6=1；scheduler自动回收无父僵尸，build-contest/run-contest启用。关闭时保留课程首进程ZOMBIE约定。
-  AEGIS: 默认0；LAB6中可选继承页预算、成员及1–10服务门禁/审计；原组加权调度仍使用LAB6=0。
-  AEGIS_CONTROL: 默认0；1要求LAB6=1 AEGIS=1，11号agentctl：创建、指定组派生、查询、收紧、删除及有界审计读取。首进程管理权不继承。
+  LAB6: 默认1；课程1–10号ABI、32槽、多hart抢占、sleep/wakeup/睡眠锁。与前序实验的测试镜像互斥。
 non_goals:
 - exec、文件系统、信号、写时复制、用户浮点/向量上下文及公平性保证。
-- 默认课程模式下的首进程故障恢复；用户态init重启、管理员继任及任务自动重启。
+- 默认课程模式下的首进程故障恢复。
 - VF2实板未连接时的运行验收。
 mechanisms:
 - 用户页表权限验证及逐页copyin、copyout、copyinstr
@@ -68,4 +61,3 @@ mechanisms:
 - 明确链接main到用户镜像基址，trampoline完成用户和内核上下文切换
 - 每槽独立guard内核栈、EMBRYO发布、跨hart锁交接。
 - 通道睡眠唤醒、tick等待、睡眠锁；fork/exit/wait32位退出码。
-- 可选多核竞赛控制平面，固定组注册表与pin保护组寿命，组级页/成员配额与安全审计。

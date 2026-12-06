@@ -1,15 +1,14 @@
 # Lab 6 实施与契约
 
 来源：助教 `course/lab6` 提交 `7effc11729eaeb2231d49f0cdcf41619da5e9ca4`，2026-10-29核对。
-基线：个人Lab5及已有可选单hart生命周期扩展。分支`lab6`携带原有未提交文档和测试修改；原始差异备份在`target/lab6-prechange/`。
+基线：个人 Lab 5。
 
 ## 规格冲突的处理
 
 - 新design/patch要求QEMU 1/2 hart，覆盖遗留toolchain的固定双hart要求；默认2。VF2保留原平台布局及boot_hartid约定，实板单独验收。
 - process规格要求EMBRYO，但模板枚举没有：增加不可调度的EMBRYO，完整初始化后才发布RUNNABLE。
-- wait复制32位int退出码，覆盖预研扩展的64位状态；非法地址不消费僵尸。
-- 正常首进程收养孤儿；首进程死亡保留ZOMBIE到重启，不panic，不新建reaper。
-- 2026-11-03新增可选增强`LAB6_REAPER=1`，由scheduler安全回收无父僵尸；上述课程默认规则仍保留。竞赛入口启用增强，详细锁序及验收见[回收说明](ORPHAN_REAPER.md)。
+- wait复制32位int退出码；非法地址不消费僵尸。
+- 正常首进程收养孤儿；首进程死亡保留ZOMBIE到重启，不panic。
 - 共享tick仅启动hart递增，兼容OpenSBI任选启动hart；QEMU通常hart0。每个hart均可调度和抢占。
 
 ## 实施顺序
@@ -30,14 +29,14 @@ sleep调用者持条件锁，先取得进程锁再释放条件锁，发布通道
 
 只保存整数现场，用户FS/VS关闭。内核trap切换后恢复本进程保存的sepc/sstatus，但不得恢复旧hart的tp。内核时钟抢占仅发生在有RUNNING进程且无自旋锁时；中断处理本身不睡眠。
 
-默认LAB6=1；历史实验和预研扩展显式LAB6=0，保留原ABI及测试。两种调度层互斥，切换配置强制重建。
+默认LAB6=1；前序实验使用LAB6=0，保留原ABI及测试。两种构建模式互斥，切换配置强制重建。
 
 ## 课件与实现对应（2026-11-03核对）
 
 | 课件内容 | 当前实现位置 | 可观察结果 |
 | --- | --- | --- |
 | 第3—4页：上下文切换，创建与调度分开 | `src/kernel/proc/swtch.S`、`scheduler.c`中的`proc_publish_first/proc_scheduler/proc_sched` | 首进程先成为RUNNABLE，各hart扫描后才运行；单核、双核测试通过 |
-| 第5页：fork及父子关系 | `scheduler.c`中的`fork_into/proc_fork`，`proc.c`中的资源复制 | 两次fork得到4个进程；堆/栈/mmap数据相同且后续修改独立 |
+| 第5页：fork及父子关系 | `scheduler.c`中的`proc_fork`，`proc.c`中的资源复制 | 两次fork得到4个进程；堆/栈/mmap数据相同且后续修改独立 |
 | 第6页：wait/exit及睡眠唤醒 | `scheduler.c`中的`proc_wait/proc_exit/proc_sleep/proc_wakeup`，`trap/timer.c` | 子进程先成为ZOMBIE，父进程wait得到PID和1234后回收；睡眠期间其他任务继续 |
 | 第7—8页：时钟抢占 | `trap/trap_user.c`、`trap/trap_kernel.c`中的timer分支 | 无主动yield的用户循环及内核循环均被抢占后继续执行 |
 | 指导书补充：睡眠锁 | `src/kernel/lock/sleeplock.c` | 竞争者阻塞，释放后继续争用，持有者身份检查通过 |

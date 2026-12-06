@@ -14,33 +14,24 @@ endif
 include common.mk
 .DEFAULT_GOAL := build
 
-# Lab6默认；历史镜像/预研扩展继续使用旧ABI。
-LAB6 ?= $(if $(filter 1,$(TESTING) $(LAB5_TEST) $(AGENT_TEST) $(AGENT_BENCH) $(PROC_LIFECYCLE)),0,1)
+# Lab6默认；前序实验继续使用原 ABI。
+LAB6 ?= $(if $(filter 1,$(TESTING) $(LAB5_TEST)),0,1)
 LAB6_TEST ?= 0
-LAB6_REAPER ?= 0
-ifneq ($(LAB6_REAPER),0)
-ifneq ($(LAB6_REAPER),1)
-$(error LAB6_REAPER must be 0 or 1)
-endif
-ifneq ($(LAB6),1)
-$(error LAB6_REAPER requires LAB6=1)
-endif
-endif
 ifneq ($(LAB6),0)
 ifneq ($(LAB6),1)
 $(error LAB6 must be 0 or 1)
 endif
 endif
 ifeq ($(LAB6),1)
-ifneq ($(filter 1,$(TESTING) $(LAB5_TEST) $(AGENT_TEST) $(AGENT_BENCH) $(PROC_LIFECYCLE)),)
-$(error LAB6 cannot be combined with legacy test or lifecycle modes)
+ifneq ($(filter 1,$(TESTING) $(LAB5_TEST)),)
+$(error LAB6 cannot be combined with Lab 3–5 test modes)
 endif
 else
 ifneq ($(CPUNUM),2)
 $(error Lab 5 QEMU requires CPUNUM=2)
 endif
 endif
-CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST) -DLAB6_REAPER=$(LAB6_REAPER)
+CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST)
 ifeq ($(PLATFORM),qemu)
 CFLAGS += -DNCPU=$(CPUNUM)
 endif
@@ -54,166 +45,12 @@ endif
 CFLAGS += -DLAB6_TESTING
 endif
 
-PROC_LIFECYCLE ?= 0
-PROC_TEST ?= 0
-PROC_PREEMPT ?= 0
-RR_TEST ?= 0
-AGENT_SCHED ?= 0
-GROUP_TEST ?= 0
-ifneq ($(PROC_LIFECYCLE),0)
-ifneq ($(PROC_LIFECYCLE),1)
-$(error PROC_LIFECYCLE must be 0 or 1)
-endif
-endif
-ifneq ($(PROC_TEST),0)
-ifneq ($(PROC_TEST),1)
-$(error PROC_TEST must be 0 or 1)
-endif
-ifneq ($(PROC_LIFECYCLE),1)
-$(error PROC_TEST requires PROC_LIFECYCLE=1)
-endif
-CFLAGS += -DPROC_TEST -DLAB5_TEST
-endif
-CFLAGS += -DPROC_LIFECYCLE=$(PROC_LIFECYCLE)
-ifneq ($(PROC_PREEMPT),0)
-ifneq ($(PROC_PREEMPT),1)
-$(error PROC_PREEMPT must be 0 or 1)
-endif
-ifneq ($(PROC_LIFECYCLE),1)
-$(error PROC_PREEMPT requires PROC_LIFECYCLE=1)
-endif
-endif
-CFLAGS += -DPROC_PREEMPT=$(PROC_PREEMPT)
-ifneq ($(RR_TEST),0)
-ifneq ($(RR_TEST),1)
-$(error RR_TEST must be 0 or 1)
-endif
-ifneq ($(PROC_LIFECYCLE),1)
-$(error RR_TEST requires PROC_LIFECYCLE=1)
-endif
-ifneq ($(PROC_TEST),0)
-$(error RR_TEST cannot be combined with PROC_TEST)
-endif
-CFLAGS += -DRR_TEST
-endif
 BOOT_USER ?= 1
-AEGIS ?= 0
-AEGIS_AUDIT ?= $(AEGIS)
-AEGIS_AUDIT_SUCCESS ?= 1
-AGENT_TEST ?= 0
-AGENT_BENCH ?= 0
-ifneq ($(AGENT_TEST),0)
-ifneq ($(AGENT_TEST),1)
-$(error AGENT_TEST must be 0 or 1)
-endif
-endif
-ifneq ($(AGENT_BENCH),0)
-ifneq ($(AGENT_BENCH),1)
-$(error AGENT_BENCH must be 0 or 1)
-endif
-endif
-ifneq ($(AEGIS),0)
-ifneq ($(AEGIS),1)
-$(error AEGIS must be 0 or 1)
-endif
-endif
-ifneq ($(AEGIS_AUDIT),0)
-ifneq ($(AEGIS_AUDIT),1)
-$(error AEGIS_AUDIT must be 0 or 1)
-endif
-ifneq ($(AEGIS),1)
-$(error AEGIS_AUDIT=1 requires AEGIS=1)
-endif
-endif
-ifneq ($(AEGIS_AUDIT_SUCCESS),0)
-ifneq ($(AEGIS_AUDIT_SUCCESS),1)
-$(error AEGIS_AUDIT_SUCCESS must be 0 or 1)
-endif
-endif
-CFLAGS += -DAEGIS=$(AEGIS) -DAEGIS_AUDIT=$(AEGIS_AUDIT) -DAEGIS_AUDIT_SUCCESS=$(AEGIS_AUDIT_SUCCESS)
-AEGIS_CONTROL ?= 0
-AEGIS_DEMO ?= 0
-CONTROL_TEST ?= 0
-ifneq ($(AEGIS_CONTROL),0)
-ifneq ($(AEGIS_CONTROL),1)
-$(error AEGIS_CONTROL must be 0 or 1)
-endif
-ifneq ($(LAB6):$(AEGIS),1:1)
-$(error AEGIS_CONTROL requires LAB6=1 AEGIS=1)
-endif
-endif
-ifneq ($(AEGIS_DEMO),0)
-ifneq ($(AEGIS_DEMO),1)
-$(error AEGIS_DEMO must be 0 or 1)
-endif
-ifneq ($(AEGIS_CONTROL),1)
-$(error AEGIS_DEMO requires AEGIS_CONTROL=1)
-endif
-endif
-ifneq ($(CONTROL_TEST),0)
-ifneq ($(CONTROL_TEST),1)
-$(error CONTROL_TEST must be 0 or 1)
-endif
-ifneq ($(AEGIS_CONTROL),1)
-$(error CONTROL_TEST requires AEGIS_CONTROL=1)
-endif
-endif
-ifneq ($(filter 1,$(CONTROL_TEST) $(AEGIS_DEMO)),)
-ifneq ($(filter 1,$(LAB6_TEST) $(TESTING) $(LAB5_TEST) $(PROC_TEST) $(RR_TEST) $(GROUP_TEST) $(AGENT_TEST) $(AGENT_BENCH)),)
-$(error control/demo cannot be combined with other test images)
-endif
-ifeq ($(CONTROL_TEST):$(AEGIS_DEMO),1:1)
-$(error control test and demo are separate images)
-endif
-endif
-CFLAGS += -DAEGIS_CONTROL=$(AEGIS_CONTROL) -DAEGIS_DEMO=$(AEGIS_DEMO) -DCONTROL_TEST=$(CONTROL_TEST)
-
-ifneq ($(AGENT_SCHED),0)
-ifneq ($(AGENT_SCHED),1)
-$(error AGENT_SCHED must be 0 or 1)
-endif
-ifneq ($(AEGIS):$(PROC_LIFECYCLE):$(PROC_PREEMPT),1:1:1)
-$(error AGENT_SCHED requires AEGIS=1 PROC_LIFECYCLE=1 PROC_PREEMPT=1)
-endif
-endif
-CFLAGS += -DAGENT_SCHED=$(AGENT_SCHED)
-ifneq ($(GROUP_TEST),0)
-ifneq ($(GROUP_TEST),1)
-$(error GROUP_TEST must be 0 or 1)
-endif
-ifneq ($(AGENT_SCHED),1)
-$(error GROUP_TEST requires AGENT_SCHED=1)
-endif
-ifneq ($(filter 1,$(PROC_TEST) $(RR_TEST) $(AGENT_TEST) $(AGENT_BENCH)),)
-$(error GROUP_TEST cannot be combined with other test images)
-endif
-CFLAGS += -DGROUP_TEST
-endif
-ifeq ($(AGENT_TEST),1)
-ifneq ($(AEGIS),1)
-$(error AGENT_TEST=1 requires AEGIS=1)
-endif
-ifneq ($(PROC_LIFECYCLE),0)
-$(error AGENT_TEST requires the course process path)
-endif
-CFLAGS += -DAGENT_TEST -DLAB5_TEST
-endif
 SCENARIO ?= 0
 ifeq ($(PLATFORM),vf2)
 CFLAGS += -DVISIONFIVE2
 endif
 LAB5_TEST ?= 0
-ifeq ($(PROC_LIFECYCLE),1)
-ifneq ($(filter 1,$(LAB5_TEST) $(TESTING)),)
-$(error PROC_LIFECYCLE cannot use course ABI test modes)
-endif
-endif
-ifeq ($(AGENT_BENCH),1)
-ifneq ($(filter 1,$(AGENT_TEST) $(LAB5_TEST) $(TESTING) $(PROC_TEST) $(PROC_LIFECYCLE)),)
-$(error AGENT_BENCH cannot be combined with other test modes)
-endif
-CFLAGS += -DAGENT_BENCH
-endif
 ifeq ($(LAB5_TEST),1)
 CFLAGS += -DLAB5_TEST
 endif
@@ -265,33 +102,8 @@ endif
 ifeq ($(TESTING),1)
 UserSourceFile += tests/user_context.S
 endif
-ifeq ($(AGENT_TEST),1)
-UserSourceFile = tests/agent_user.c
-endif
-ifeq ($(AGENT_BENCH),1)
-UserSourceFile = tests/agent_bench.c
-endif
-
-ifeq ($(PROC_TEST),1)
-UserSourceFile = tests/process_user.c
-endif
-ifeq ($(RR_TEST),1)
-UserSourceFile = tests/rr_user.c tests/rr_context.S
-endif
-
-ifeq ($(GROUP_TEST),1)
-UserSourceFile = tests/group_user.c tests/rr_context.S
-endif
-
 ifeq ($(LAB6_TEST),1)
 UserSourceFile = tests/lab6_user.c tests/rr_context.S
-endif
-
-ifeq ($(CONTROL_TEST),1)
-UserSourceFile = tests/control_user.c
-endif
-ifeq ($(AEGIS_DEMO),1)
-UserSourceFile = demos/aegis_control.c
 endif
 
 # 生成目标文件（.o）路径列表
@@ -304,40 +116,11 @@ endif
 ifeq ($(TESTING),1)
 UserOBJ += $(TARGET)/user/user_context.o
 endif
-ifeq ($(AGENT_TEST),1)
-UserOBJ = $(TARGET)/user/agent_user.o
-endif
-ifeq ($(AGENT_BENCH),1)
-UserOBJ = $(TARGET)/user/agent_bench.o
-endif
-
-ifeq ($(PROC_TEST),1)
-UserOBJ = $(TARGET)/user/process_user.o
-endif
-ifeq ($(RR_TEST),1)
-UserOBJ = $(TARGET)/user/rr_user.o $(TARGET)/user/rr_context.o
-endif
-
-ifeq ($(GROUP_TEST),1)
-UserOBJ = $(TARGET)/user/group_user.o $(TARGET)/user/rr_context.o
-endif
-
 ifeq ($(LAB6_TEST),1)
 UserOBJ = $(TARGET)/user/lab6_user.o $(TARGET)/user/rr_context.o
 endif
 
 $(TARGET)/user/lab6_user.o: tests/lab6_user.c | $(TARGET)
-	$(CC) $(CFLAGS) -c -o $@ $<
-
-ifeq ($(CONTROL_TEST),1)
-UserOBJ = $(TARGET)/user/control_user.o
-endif
-ifeq ($(AEGIS_DEMO),1)
-UserOBJ = $(TARGET)/user/aegis_control.o
-endif
-$(TARGET)/user/control_user.o: tests/control_user.c | $(TARGET)
-	$(CC) $(CFLAGS) -c -o $@ $<
-$(TARGET)/user/aegis_control.o: demos/aegis_control.c | $(TARGET)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # QEMU模拟器配置
@@ -395,7 +178,6 @@ $(TARGET):
 	@mkdir -p $(TARGET)/kernel/trap
 	@mkdir -p $(TARGET)/kernel/proc
 	@mkdir -p $(TARGET)/kernel/syscall
-	@mkdir -p $(TARGET)/kernel/agent
 	@mkdir -p $(TARGET)/user
 
 # 编译规则：将汇编文件(.S)编译为目标文件(.o)
@@ -431,22 +213,7 @@ $(TARGET)/kernel/proc/proc.o: $(InitcodeHeader)
 $(TARGET)/user/lab5_user.o: tests/lab5_user.c | $(TARGET)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(TARGET)/user/agent_user.o: tests/agent_user.c | $(TARGET)
-	$(CC) $(CFLAGS) -c -o $@ $<
-
-$(TARGET)/user/group_user.o: tests/group_user.c | $(TARGET)
-	$(CC) $(CFLAGS) -c -o $@ $<
-
-$(TARGET)/user/rr_user.o: tests/rr_user.c | $(TARGET)
-	$(CC) $(CFLAGS) -c -o $@ $<
-
 $(TARGET)/user/rr_context.o: tests/rr_context.S | $(TARGET)
-	$(CC) $(CFLAGS) -c -o $@ $<
-
-$(TARGET)/user/process_user.o: tests/process_user.c | $(TARGET)
-	$(CC) $(CFLAGS) -c -o $@ $<
-
-$(TARGET)/user/agent_bench.o: tests/agent_bench.c | $(TARGET)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(KERNEL_LD): kernel.ld $(TARGET)/build-config | $(TARGET)
@@ -480,28 +247,7 @@ test-lab4:
 test-lab3:
 	python3 tests/test_lab4.py --lab3
 
-test-agent:
-	python3 tests/test_agent.py
-
-build-aegis:
-	$(MAKE) build AEGIS=1 PROC_LIFECYCLE=1 PROC_PREEMPT=1 AGENT_SCHED=1 TARGET=target/aegis/$(PLATFORM)
-
-run-aegis:
-	$(MAKE) run AEGIS=1 PROC_LIFECYCLE=1 PROC_PREEMPT=1 AGENT_SCHED=1 TARGET=target/aegis/$(PLATFORM)
-
-test-groups:
-	python3 tests/test_groups.py
-
-test-rr:
-	python3 tests/test_rr.py
-
-test-process:
-	python3 tests/test_process.py
-
-bench-agent:
-	python3 tests/bench_agent.py
-
-.PHONY: build run clean debug test test-lab6 test-lab3 test-lab4 test-lab5 test-agent test-process test-rr test-groups build-aegis run-aegis bench-agent
+.PHONY: build run clean debug test test-lab6 test-lab3 test-lab4 test-lab5
 
 # 配置变化也必须重编译，避免测试宏或用户入口混入另一种镜像。
 $(TARGET)/build-config: FORCE | $(TARGET)
@@ -518,12 +264,3 @@ CONFIG_CHANGED := $(shell printf '%s\n' '$(CC)' '$(LD)' '$(OBJCOPY)' '$(CFLAGS)'
 ifeq ($(CONFIG_CHANGED),yes)
 $(KernelOBJ) $(UserOBJ) $(ELFUser) $(NakedUser) $(InitcodeHeader) $(ELFKernel) $(KERNEL_LD): FORCE
 endif
-
-# New Lab6 multi-hart competition path; old run-aegis remains the legacy group scheduler.
-build-contest:
-	$(MAKE) build LAB6=1 LAB6_REAPER=1 AEGIS=1 AEGIS_CONTROL=1 AEGIS_DEMO=1 TARGET=target/contest/$(PLATFORM)
-run-contest:
-	$(MAKE) run LAB6=1 LAB6_REAPER=1 AEGIS=1 AEGIS_CONTROL=1 AEGIS_DEMO=1 TARGET=target/contest/$(PLATFORM)
-test-control:
-	python3 tests/test_control.py
-.PHONY: build-contest run-contest test-control

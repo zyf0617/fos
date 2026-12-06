@@ -40,8 +40,6 @@ lab5_delta:
 - 保留配置变化重编译、MMD/MP与显式ISA；测试代码仅在TESTING或LAB5_TEST镜像出现。
 lab6_delta:
 - 默认LAB6=1；LAB6_TEST=1选择专用用户镜像和测试钩子，生产镜像不包含注入与200号测试服务。
-- LAB6_REAPER默认0且仅允许0/1，1要求LAB6=1；进入build-config。竞赛build/run启用，课程默认保留原僵尸契约。
-- TESTING/LAB5_TEST/AGENT_TEST/AGENT_BENCH/PROC_LIFECYCLE历史模式默认选择LAB6=0，与显式LAB6=1冲突时拒绝。
+- TESTING/LAB5_TEST前序实验模式默认选择LAB6=0，与显式LAB6=1冲突时拒绝。
 - test与test-lab6运行新验收；历史测试runner显式传LAB6=0；所有配置进入build-config避免同目录混用。
-- AEGIS_CONTROL默认0且依赖LAB6/AEGIS；AEGIS_DEMO和CONTROL_TEST是互斥独立用户镜像，均不启用故障注入。
 - build-contest/run-contest固定启用新的多hart控制及演示，target/contest/<platform>隔离；test-control运行用户态控制验收。

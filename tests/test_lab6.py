@@ -21,9 +21,6 @@ MARKERS = {
     7: [b'preemption/registers/sleeplock PASS'],
     8: [b'fork allocation rollback PASS', b'orphan adoption/reap PASS'],
     9: [b'first fault retained ZOMBIE PASS'],
-    10: [b'init/orphan pages and slots reclaimed PASS', b'live-parent wait and post-init slot reuse PASS'],
-    11: [b'init/orphan pages and slots reclaimed PASS', b'live-parent wait and post-init slot reuse PASS'],
-    12: [b'reaper empty/resource recovery PASS', b'ticks = 3'],
 }
 
 
@@ -51,7 +48,6 @@ def run(name, target, harts, scenario=0):
     output = bytearray()
     deadline = time.monotonic() + 15
     markers = MARKERS[scenario] + [b'lab-6 USER PASS'] if scenario else [b'lab-6 fork/sleep/wait demo PASS']
-    if scenario == 12: markers = MARKERS[scenario]
     sent = False
     try:
         while time.monotonic() < deadline:
@@ -75,9 +71,7 @@ def run(name, target, harts, scenario=0):
             assert [output.count(f'level-{i}!'.encode()) for i in (1, 2, 3)] == [1, 2, 4], name
         if scenario == 4:
             assert output.index(b'other runnable progressed') < output.index(b'Ready to exit!'), name
-        if scenario == 12:
-            assert output.index(b'reaper empty/resource recovery PASS') < output.index(b'ticks = 3'), name
-        if scenario in (5, 9, 11):
+        if scenario in (5, 9):
             assert b'cause=0x000000000000000d' in output, name
             if scenario == 5: assert b'cause=0x0000000000000002' in output, name
         else:
@@ -106,16 +100,15 @@ def run(name, target, harts, scenario=0):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--scenario', type=int, choices=range(1, 13))
+    parser.add_argument('--scenario', type=int, choices=range(1, 10))
     args = parser.parse_args()
     inputs = ('tests/lab6_user.c', 'tests/rr_context.S', 'tests/test_lab6.py')
     source = old.source_fingerprint(*inputs)
     logs = []
     for harts in (1, 2):
-        for scenario in ([args.scenario] if args.scenario else range(1, 13)):
+        for scenario in ([args.scenario] if args.scenario else range(1, 10)):
             name = f'hart{harts}-case{scenario}'
-            target = build(name, LAB6_TEST=1, SCENARIO=scenario, CPUNUM=harts,
-                           LAB6_REAPER=int(scenario in (10, 11, 12)))
+            target = build(name, LAB6_TEST=1, SCENARIO=scenario, CPUNUM=harts)
             logs.append(run(name, target, harts, scenario))
     if args.scenario:
         assert old.source_fingerprint(*inputs) == source, 'sources changed during scenario acceptance; rerun'
@@ -126,17 +119,6 @@ def main():
         symbols = old.symbols(target / 'kernel/kernel-qemu.elf')
         assert 'proc_test_command' not in symbols and 'pmem_test_fail_after' not in symbols
         logs.append(run(name, target, harts))
-    # Optional protection follows the new ABI and retains budgets until wait.
-    for scenario in (5, 6, 7, 8):
-        name = f'aegis-case{scenario}'
-        target = build(name, LAB6_TEST=1, SCENARIO=scenario, AEGIS=1)
-        logs.append(run(name, target, 2, scenario))
-    for harts in (1, 2):
-        for scenario in (10, 11, 12):
-            name = f'reaper-aegis-hart{harts}-case{scenario}'
-            target = build(name, LAB6_TEST=1, SCENARIO=scenario, CPUNUM=harts,
-                           LAB6_REAPER=1, AEGIS=1)
-            logs.append(run(name, target, harts, scenario))
     # Reuse one output directory across test/production, 1/2 hart and old/new ABI.
     name = 'toggle'
     target = build(name, LAB6_TEST=1, SCENARIO=1, CPUNUM=1)
@@ -150,12 +132,6 @@ def main():
     before = tracked()
     build(name, CPUNUM=2)
     assert tracked() == before, 'unchanged Lab6 build rebuilt outputs'
-    target = build(name, CPUNUM=2, LAB6_REAPER=1)
-    assert b'reaper: not on scheduler stack' in (target / 'kernel/kernel-qemu.elf').read_bytes()
-    logs.append(run('toggle-reaper-on', target, 2))
-    target = build(name, CPUNUM=2, LAB6_REAPER=0)
-    assert b'reaper: not on scheduler stack' not in (target / 'kernel/kernel-qemu.elf').read_bytes()
-    logs.append(run('toggle-reaper-off', target, 2))
     legacy = subprocess.run(['make', '--no-print-directory', 'build', 'LAB6=0',
                              f'TARGET={target.relative_to(ROOT)}'], cwd=ROOT,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -165,13 +141,10 @@ def main():
     target = build(name, CPUNUM=2)
     logs.append(run('toggle-restored', target, 2))
     build('vf2-production', PLATFORM='vf2')
-    build('vf2-aegis', PLATFORM='vf2', AEGIS=1)
-    build('vf2-reaper', PLATFORM='vf2', LAB6_REAPER=1, AEGIS=1)
     for options in [['CPUNUM=0'], ['CPUNUM=3'], ['CPUNUM=1 2'], ['LAB6=2'],
-                    ['LAB6='], ['LAB6=0 1'], ['LAB6=1', 'PROC_LIFECYCLE=1'],
+                    ['LAB6='], ['LAB6=0 1'],
                     ['LAB6=1', 'LAB5_TEST=1'], ['LAB6_TEST=2'],
-                    ['LAB6=0', 'LAB6_TEST=1'], ['LAB6_REAPER=2'], ['LAB6_REAPER='],
-                    ['LAB6_REAPER=0 1'], ['LAB6=0', 'LAB6_REAPER=1']]:
+                    ['LAB6=0', 'LAB6_TEST=1']]:
         result = subprocess.run(['make', '--no-print-directory', 'build', *options],
                                 cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert result.returncode, options

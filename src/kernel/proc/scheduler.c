@@ -1,6 +1,5 @@
 #include "mod.h"
 #include "../trap/mod.h"
-#include "../agent/mod.h"
 #if LAB6
 
 enum proc_state { UNUSED, EMBRYO, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
@@ -11,9 +10,6 @@ typedef struct proc_slot {
     struct proc_slot *parent;
     void *sleep_space;
     proc_t proc;
-#if AEGIS_CONTROL
-    bool manager;
-#endif
 #ifdef LAB6_TESTING
     int fail_after, last_hart;
 #endif
@@ -23,38 +19,6 @@ static proc_slot_t proc_list[PROC_SLOTS];
 static spinlock_t pid_lock, wait_lock;
 static int global_pid;
 static proc_slot_t *proczero;
-#if LAB6_REAPER
-// wait_lock串行化父子关系与提示消费；原子快路径避免空闲时反复扫描。
-static uint32 orphan_reap_pending;
-#if defined(LAB6_TESTING) && LAB4_SCENARIO == 12
-static uint32 reaper_kernel_before, reaper_user_before, reaper_nodes_before;
-static bool reaper_empty_reported;
-static void reaper_empty_test(void);
-#endif
-
-static void reap_orphans(void)
-{
-    if (!__atomic_load_n(&orphan_reap_pending, __ATOMIC_ACQUIRE)) return;
-    assert(myproc() == NULL && mycpu()->noff == 0, "reaper: not on scheduler stack");
-    spinlock_acquire(&wait_lock);
-    if (__atomic_load_n(&orphan_reap_pending, __ATOMIC_RELAXED)) {
-        __atomic_store_n(&orphan_reap_pending, 0, __ATOMIC_RELAXED);
-        for (int i = 0; i < PROC_SLOTS; i++) {
-            proc_slot_t *s = &proc_list[i];
-            // parent只在wait_lock下读写；存活父进程保留独占wait权。
-            if (s->parent) continue;
-            spinlock_acquire(&s->lk);
-            // 退出者跨swtch交回槽锁后，scheduler才会清空cpu.proc并解锁。
-            if (s->state == ZOMBIE) proc_free(&s->proc);
-            spinlock_release(&s->lk);
-        }
-#if defined(LAB6_TESTING) && LAB4_SCENARIO == 12
-        reaper_empty_test();
-#endif
-    }
-    spinlock_release(&wait_lock);
-}
-#endif
 #ifdef LAB6_TESTING
 static sleeplock_t test_lock;
 static uint64 scheduled_harts, user_preemptions, kernel_preemptions, migrations, lock_waits;
@@ -80,33 +44,8 @@ void proc_init(void)
 #endif
     for (int i = 0; i < PROC_SLOTS; i++)
         spinlock_init(&proc_list[i].lk, "proc");
-#if LAB6_REAPER && defined(LAB6_TESTING) && LAB4_SCENARIO == 12
-    reaper_kernel_before = pmem_available(true);
-    reaper_user_before = pmem_available(false);
-    reaper_nodes_before = mmap_available();
-#endif
 }
 
-#if LAB6_REAPER && defined(LAB6_TESTING) && LAB4_SCENARIO == 12
-static void reaper_empty_test(void)
-{
-    if (proczero || reaper_empty_reported) return;
-    for (int i = 0; i < PROC_SLOTS; i++) {
-        spinlock_acquire(&proc_list[i].lk);
-        bool empty = proc_list[i].state == UNUSED;
-        spinlock_release(&proc_list[i].lk);
-        if (!empty) return;
-    }
-    assert(pmem_available(true) == reaper_kernel_before &&
-           pmem_available(false) == reaper_user_before &&
-           mmap_available() == reaper_nodes_before, "reaper: last user leaked resources");
-#if AEGIS
-    agent_boot_check();
-#endif
-    reaper_empty_reported = true;
-    printf("lab-6 reaper empty/resource recovery PASS\n");
-}
-#endif
 
 proc_t *proc_alloc(void)
 {
@@ -125,9 +64,6 @@ proc_t *proc_alloc(void)
         s->pid = global_pid++;
         spinlock_release(&pid_lock);
         s->state = EMBRYO;
-#if AEGIS_CONTROL
-        s->manager = false;
-#endif
 #ifdef LAB6_TESTING
         s->fail_after = s->last_hart = -1;
 #endif
@@ -172,9 +108,6 @@ void proc_publish_first(proc_t *initial)
     *p = *initial;
     memset(initial, 0, sizeof(*initial));
     proczero = s;
-#if AEGIS_CONTROL
-    s->manager = true;
-#endif
     publish(s);
     assert(p->pid == 1, "process: first pid must be 1");
     spinlock_release(&s->lk);
@@ -201,9 +134,6 @@ void proc_scheduler(void)
     for (;;)
     {
         intr_on();
-#if LAB6_REAPER
-        reap_orphans();
-#endif
         for (int i = 0; i < PROC_SLOTS; i++)
         {
             proc_slot_t *s = &proc_list[i];
@@ -284,7 +214,7 @@ void proc_try_wakeup(proc_t *p)
     spinlock_release(&s->lk);
 }
 
-static uint64 fork_into(struct agent_group *group)
+uint64 proc_fork(void)
 {
     proc_slot_t *parent = slot_of(myproc());
     proc_t *child = proc_alloc();
@@ -296,12 +226,7 @@ static uint64 fork_into(struct agent_group *group)
     parent->fail_after = -1;
     pmem_test_fail_after(inject);
 #endif
-#if AEGIS_CONTROL
-    int result = proc_clone_resources_to_group(child, &parent->proc, s->pid, group);
-#else
-    (void)group;
     int result = proc_clone_resources(child, &parent->proc, s->pid);
-#endif
 #ifdef LAB6_TESTING
     pmem_test_fail_after(-1);
     // 注入场景只有父进程分配资源，其余进程不运行分配路径。
@@ -327,18 +252,6 @@ static uint64 fork_into(struct agent_group *group)
     return pid;
 }
 
-uint64 proc_fork(void)
-{
-    return fork_into(myproc()->agent);
-}
-#if AEGIS_CONTROL
-bool proc_is_manager(void) { return slot_of(myproc())->manager; }
-uint64 proc_fork_to_group(struct agent_group *group)
-{
-    if (!proc_is_manager()) return (uint64)-1;
-    return fork_into(group);
-}
-#endif
 
 void proc_reparent(proc_t *p)
 {
@@ -348,10 +261,6 @@ void proc_reparent(proc_t *p)
         if (proc_list[i].parent == parent)
         {
             proc_list[i].parent = proczero;
-#if LAB6_REAPER
-            if (!proczero)
-                __atomic_store_n(&orphan_reap_pending, 1, __ATOMIC_RELEASE);
-#endif
             if (proczero && proczero != parent) proc_try_wakeup(&proczero->proc);
         }
 }
@@ -359,23 +268,12 @@ void proc_reparent(proc_t *p)
 void proc_exit(uint64 code)
 {
     proc_slot_t *s = slot_of(myproc());
-#if AEGIS
-    agent_record(&s->proc, AGENT_PROCESS_EXIT, 0, 0);
-#endif
     spinlock_acquire(&wait_lock);
-#if LAB6_REAPER
-    // 不让后续孤儿指向即将回收、可能复用为普通进程的PID1槽。
-    if (s == proczero) proczero = NULL;
-#endif
     proc_reparent(&s->proc);
     if (s->parent) proc_try_wakeup(&s->parent->proc);
     spinlock_acquire(&s->lk);
     s->exit_code = (int)code;
     s->state = ZOMBIE;
-#if LAB6_REAPER
-    if (!s->parent)
-        __atomic_store_n(&orphan_reap_pending, 1, __ATOMIC_RELEASE);
-#endif
     spinlock_release(&wait_lock);
     proc_sched();
     panic("exit: zombie resumed");

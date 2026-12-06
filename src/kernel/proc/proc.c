@@ -1,7 +1,6 @@
 #include "mod.h"
 #include "../trap/mod.h"
 #include "initcode.h"
-#include "../agent/mod.h"
 
 extern char trampoline[];
 extern void swtch(context_t *old, context_t *new);
@@ -32,9 +31,6 @@ void proc_release_resources(proc_t *p)
     assert(p && myproc() != p, "proc_release: process still current");
     // 调用者保证该地址空间已停止使用；预映射的内核栈由运行层持有。
     uvm_destroy_pgtbl(p->pgtbl);
-#if AEGIS
-    agent_detach(p);
-#endif
     if (p->tf)
         pmem_free((uint64)p->tf, true);
     while (p->mmap)
@@ -46,45 +42,14 @@ void proc_release_resources(proc_t *p)
     memset(p, 0, sizeof(*p));
 }
 
-#if AEGIS
-static uint64 user_pages(pgtbl_t root, int level)
-{
-    uint64 count = 0;
-    for (int i = 0; i < 512; i++)
-    {
-        pte_t pte = root[i];
-        if (!(pte & PTE_V)) continue;
-        if (PTE_CHECK(pte))
-        {
-            assert(level > 0, "proc_clone: malformed page table");
-            count += user_pages((pgtbl_t)PTE_TO_PA(pte), level - 1);
-        }
-        else if (pte & PTE_U)
-        {
-            assert(level == 0, "proc_clone: unexpected huge page");
-            count++;
-        }
-    }
-    return count;
-}
-#endif
 
-static int clone_resources(proc_t *dst, const proc_t *src, int pid, agent_group_t *group)
+int proc_clone_resources(proc_t *dst, const proc_t *src, int pid)
 {
     assert(dst && src && dst != src && src->pgtbl && src->tf,
            "proc_clone: invalid owner");
     for (uint64 i = 0; i < sizeof(*dst); i++)
         assert(!((uint8 *)dst)[i], "proc_clone: destination not empty");
     dst->pid = pid;
-#if AEGIS
-    bool node_failure = false;
-    // 源由调用者稳定持有；先在同一组锁内预留成员和整批数据页。
-    if (group && agent_attach(dst, group, user_pages(src->pgtbl, 2)))
-        goto failed;
-#endif
-#if !AEGIS
-    (void)group;
-#endif
     dst->tf = pmem_alloc(true);
     if (!dst->tf) goto failed;
     dst->pgtbl = proc_pgtbl_init((uint64)dst->tf);
@@ -95,9 +60,6 @@ static int clone_resources(proc_t *dst, const proc_t *src, int pid, agent_group_
         mmap_region_t *node = mmap_region_alloc();
         if (!node)
         {
-#if AEGIS
-            node_failure = true;
-#endif
             goto failed;
         }
         *node = *r;
@@ -119,29 +81,9 @@ static int clone_resources(proc_t *dst, const proc_t *src, int pid, agent_group_
     // kstack/ctx 保持零：资源准备成功不等于可被调度运行。
     return 0;
 failed:
-#if AEGIS
-    // attach失败是配额拒绝，节点耗尽不是物理页失败；均不混入该计数。
-    agent_group_t *failed_group = dst->agent;
-#endif
     proc_release_resources(dst);
-#if AEGIS
-    if (failed_group && !node_failure) agent_clone_allocation_failed(failed_group, pid);
-#endif
     return -1;
 }
-
-int proc_clone_resources(proc_t *dst, const proc_t *src, int pid)
-{
-    assert(src != NULL, "proc_clone: missing source");
-    return clone_resources(dst, src, pid, src->agent);
-}
-#if AGENT_SCHED || AEGIS_CONTROL
-int proc_clone_resources_to_group(proc_t *dst, const proc_t *src, int pid, agent_group_t *group)
-{
-    assert(group != NULL, "proc_clone: missing destination group");
-    return clone_resources(dst, src, pid, group);
-}
-#endif
 
 static bool construct_first(first_resources_t *r)
 {
@@ -207,21 +149,10 @@ void proc_make_first(void)
             intr_on();
         return;
     }
-#if AEGIS
-    if (agent_attach_boot(&first.proc))
-    {
-        proc_release_resources(&first.proc);
-        if (was_enabled) intr_on();
-        printf("aegis boot policy rejected process\n");
-        return;
-    }
-#endif
 #if LAB6
     proc_publish_first(&first.proc);
     if (was_enabled) intr_on();
     return;
-#elif PROC_LIFECYCLE
-    proc_lifecycle_run(&first.proc);
 #else
     cpu->proc = &first.proc;
     printf("lab-4 entering user mode\n");
@@ -235,15 +166,7 @@ void proc_make_first(void)
     assert(pmem_available(true) == kernel_before,
            "proc_make_first: leaked kernel resources");
     assert(mmap_available() == nodes_before, "proc_make_first: leaked mmap nodes");
-#if PROC_LIFECYCLE
-    printf("aegis process lifecycle cleaned up\n");
-#else
     printf("lab-4 faulted process cleaned up\n");
-#endif
-#if AEGIS
-    agent_boot_check();
-    agent_audit_dump();
-#endif
     if (was_enabled)
         intr_on();
 }
@@ -252,9 +175,6 @@ void proc_return(void)
 {
 #if LAB6
     proc_first_return();
-#endif
-#if PROC_LIFECYCLE
-    proc_exit((uint64)-1);
 #endif
     intr_off();
     cpu_t *cpu = mycpu();
