@@ -1,6 +1,36 @@
 #include "mod.h"
+#include "../trap/mod.h"
+
+#if LAB6
+static uint64 sys_fork(void) { return proc_fork(); }
+static uint64 sys_exit(void) { proc_exit(arg_raw(0)); }
+static uint64 sys_wait(void) { return proc_wait(arg_raw(0)); }
+#if !LAB6
+static uint64 sys_yield(void) { proc_yield(); return 0; }
+#endif
+static uint64 sys_getpid(void) { return myproc()->pid; }
+#endif
+
+
+
+#if LAB6
+static uint64 sys_print_int(void) { printf("%d", (int)arg_raw(0)); return 0; }
+static uint64 sys_sleep(void) { timer_wait(arg_raw(0)); return 0; }
+#endif
 
 static uint64 (*const services[])(void) = {
+#if LAB6
+    [SYS_brk] = sys_brk,
+    [SYS_mmap] = sys_mmap,
+    [SYS_munmap] = sys_munmap,
+    [SYS_print_str] = sys_printf,
+    [SYS_print_int] = sys_print_int,
+    [SYS_getpid] = sys_getpid,
+    [SYS_fork] = sys_fork,
+    [SYS_wait] = sys_wait,
+    [SYS_exit] = sys_exit,
+    [SYS_sleep] = sys_sleep,
+#else
     [SYS_helloworld] = sys_helloworld,
     [SYS_copyin] = sys_copyin,
     [SYS_copyout] = sys_copyout,
@@ -9,6 +39,7 @@ static uint64 (*const services[])(void) = {
     [SYS_mmap] = sys_mmap,
     [SYS_munmap] = sys_munmap,
     [SYS_printf] = sys_printf,
+#endif
 };
 
 void syscall(void)
@@ -16,6 +47,12 @@ void syscall(void)
     proc_t *p = myproc();
     assert(p && p->tf, "syscall: no trapframe");
     uint64 number = p->tf->a7;
+#ifdef LAB6_TESTING
+    if (number == 200) {
+        p->tf->a0 = proc_test_command(arg_raw(0), arg_raw(1));
+        return;
+    }
+#endif
     p->tf->a0 = number < sizeof(services) / sizeof(services[0]) && services[number]
                 ? services[number]() : (uint64)-1;
 }

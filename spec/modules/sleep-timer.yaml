@@ -1,0 +1,38 @@
+module: kernel/sleeplock
+owns:
+- src/kernel/lock/sleeplock.c
+state:
+  sleeplock_t: 条件自旋锁、locked、持有者PID与诊断名；只在LAB6提供。
+rules:
+- 可睡眠进程上下文使用，禁止硬中断获取或持其他自旋锁获取；非递归。
+- 所有持有者字段由内部锁保护，唤醒只表示可重试。
+functions:
+  void sleeplock_init(sleeplock_t *lk, const char *name);:
+    pre:
+    - 无人并发访问的新锁。
+    effects:
+    - 初始化内部锁、清空locked/pid并保存name。
+    post:
+    - 可获取。
+  bool sleeplock_holding(sleeplock_t *lk);:
+    pre:
+    - 锁已初始化。
+    effects:
+    - 内部锁下检查当前进程PID。
+    post:
+    - 仅当前进程确为持有者时true；scheduler/其他进程false。
+  void sleeplock_acquire(sleeplock_t *lk);:
+    pre:
+    - 当前进程、SIE=1、noff=0，未递归持有。
+    effects:
+    - 持内部锁循环检查locked；竞争时proc_sleep(lk, &lk->lock)。
+    - 获得后设置locked及当前PID，释放内部锁。
+    post:
+    - 当前进程独占持有，返回不持自旋锁。
+  void sleeplock_release(sleeplock_t *lk);:
+    pre:
+    - 当前进程持有该睡眠锁。
+    effects:
+    - 内部锁下清状态并wakeup(lk)。
+    post:
+    - 竞争者可以重试；非持有者释放属于内核错误。

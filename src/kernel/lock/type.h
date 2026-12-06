@@ -8,3 +8,12 @@ typedef struct spinlock
     char *name; // 锁的名字
     int cpuid;  // 持有该锁的CPU
 } spinlock_t;
+
+#if LAB6
+typedef struct sleeplock {
+    spinlock_t lock;
+    bool locked;
+    int pid;
+    const char *name;
+} sleeplock_t;
+#endif

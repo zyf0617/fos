@@ -5,17 +5,14 @@ owns:
 - src/user/syscall_arch.h
 - src/user/syscall_num.h
 rules:
-- 用户调用通过 ecall，a7 为调用号、a0..a5 为参数、a0 为结果；内联汇编声明内存影响。
-- SYS_helloworld=0；main 明确位于 USER_BASE，不能依赖编译器函数排列。
+- LAB6默认编号与syscall_num.h一致；入口main固定USER_BASE，镜像不超过一页。
+- 默认首进程fork子进程，子sleep(30)后exit(1234)，父wait确认后持续回收孤儿/睡眠。
+- LAB6=0使用历史Lab5演示；测试镜像不进入生产用户程序。
 functions:
-  long helloworld(void):
-    effects:
-    - 发起系统调用。
-    post:
-    - 经 ecall 发起 SYS_helloworld，返回内核结果。
   int main(void):
     effects:
-    - 默认镜像展示hello、数组往返、字符串、brk、多页栈、mmap/munmap后报告demo PASS并循环。
+    - LAB6展示fork/sleep(30)/wait(1234)，然后作为首进程持续wait收养的孤儿；无子进程时sleep(1)。
+    - LAB6=0保留hello、用户复制、堆栈、mmap的历史演示。
     post:
     - 仍保持一页代码链接约束；测试镜像隔离场景并验证失败及动态资源回收。
 lab5_delta:

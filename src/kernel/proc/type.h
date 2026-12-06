@@ -1,6 +1,13 @@
 #pragma once
 #include "../arch/type.h"
 
+#if LAB6
+#define N_PROC 32
+#define PROC_SLOTS N_PROC
+#else
+#define PROC_SLOTS 1
+#endif
+
 // 同优先级的上下文
 typedef struct context
 {

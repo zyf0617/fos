@@ -26,19 +26,63 @@ pgtbl_t proc_pgtbl_init(uint64 trapframe)
     return root;
 }
 
-static void release_first(first_resources_t *r)
+void proc_release_resources(proc_t *p)
 {
-    // 当前已返回内核页表；用户页和页表由统一销毁函数回收。
-    uvm_destroy_pgtbl(r->proc.pgtbl);
-    if (r->proc.tf)
-        pmem_free((uint64)r->proc.tf, true);
-    while (r->proc.mmap)
+    assert(p && myproc() != p, "proc_release: process still current");
+    // 调用者保证该地址空间已停止使用；预映射的内核栈由运行层持有。
+    uvm_destroy_pgtbl(p->pgtbl);
+    if (p->tf)
+        pmem_free((uint64)p->tf, true);
+    while (p->mmap)
     {
-        mmap_region_t *node = r->proc.mmap;
-        r->proc.mmap = node->next;
+        mmap_region_t *node = p->mmap;
+        p->mmap = node->next;
         mmap_region_free(node);
     }
-    memset(r, 0, sizeof(*r));
+    memset(p, 0, sizeof(*p));
+}
+
+
+int proc_clone_resources(proc_t *dst, const proc_t *src, int pid)
+{
+    assert(dst && src && dst != src && src->pgtbl && src->tf,
+           "proc_clone: invalid owner");
+    for (uint64 i = 0; i < sizeof(*dst); i++)
+        assert(!((uint8 *)dst)[i], "proc_clone: destination not empty");
+    dst->pid = pid;
+    dst->tf = pmem_alloc(true);
+    if (!dst->tf) goto failed;
+    dst->pgtbl = proc_pgtbl_init((uint64)dst->tf);
+    if (!dst->pgtbl) goto failed;
+    mmap_region_t **tail = &dst->mmap;
+    for (mmap_region_t *r = src->mmap; r; r = r->next)
+    {
+        mmap_region_t *node = mmap_region_alloc();
+        if (!node)
+        {
+            goto failed;
+        }
+        *node = *r;
+        node->next = NULL;
+        *tail = node;
+        tail = &node->next;
+    }
+    if (uvm_copy_pgtbl(src->pgtbl, dst->pgtbl, src->heap_top,
+                       src->ustack_npage, src->mmap))
+        goto failed;
+    dst->heap_top = src->heap_top;
+    dst->ustack_npage = src->ustack_npage;
+    *dst->tf = *src->tf;
+    dst->tf->a0 = 0;
+    dst->tf->user_to_kern_satp = 0;
+    dst->tf->user_to_kern_sp = 0;
+    dst->tf->user_to_kern_trapvector = 0;
+    dst->tf->user_to_kern_hartid = 0;
+    // kstack/ctx 保持零：资源准备成功不等于可被调度运行。
+    return 0;
+failed:
+    proc_release_resources(dst);
+    return -1;
 }
 
 static bool construct_first(first_resources_t *r)
@@ -82,7 +126,7 @@ static bool construct_first(first_resources_t *r)
     p->ctx.sp = p->kstack + PGSIZE;
     return true;
 failed:
-    release_first(r);
+    proc_release_resources(&r->proc);
     return false;
 }
 
@@ -97,17 +141,26 @@ void proc_make_first(void)
     uint32 nodes_before = mmap_available();
     if (!construct_first(&first))
     {
+#if LAB6
+        panic("lab-6: cannot construct first process");
+#endif
         printf("lab-4 first process allocation failed\n");
         if (was_enabled)
             intr_on();
         return;
     }
+#if LAB6
+    proc_publish_first(&first.proc);
+    if (was_enabled) intr_on();
+    return;
+#else
     cpu->proc = &first.proc;
     printf("lab-4 entering user mode\n");
     swtch(&cpu->ctx, &first.proc.ctx);
     // 故障进程不再调度，当前已恢复到CPU早期栈与内核页表。
     cpu->proc = NULL;
-    release_first(&first);
+    proc_release_resources(&first.proc);
+#endif
     assert(pmem_available(false) == user_before,
            "proc_make_first: leaked user resources");
     assert(pmem_available(true) == kernel_before,
@@ -120,6 +173,9 @@ void proc_make_first(void)
 
 void proc_return(void)
 {
+#if LAB6
+    proc_first_return();
+#endif
     intr_off();
     cpu_t *cpu = mycpu();
     assert(cpu->proc != NULL, "proc_return: no current process");
@@ -151,7 +207,7 @@ void proc_self_test(void)
                    (PTE_V | PTE_R | PTE_X | PTE_MACHINE), "proc test: trampoline exposed");
             assert(PTE_FLAGS(*vm_getpte(root, TRAPFRAME, false)) ==
                    (PTE_V | PTE_R | PTE_W | PTE_MACHINE), "proc test: trapframe exposed");
-            release_first(&first);
+            proc_release_resources(&first.proc);
             completed = true;
         }
         assert(myproc() == NULL && mycpu()->noff == 0 && pmem_available(true) == kernel_before &&

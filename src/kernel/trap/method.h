@@ -21,3 +21,7 @@ void timer_interrupt_handler(void);
 
 void trap_user_handler(void) __attribute__((noreturn));
 void trap_user_return(void) __attribute__((noreturn));
+
+#if LAB6
+void timer_wait(uint64 ntick);
+#endif

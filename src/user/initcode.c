@@ -13,6 +13,23 @@ static void fail(void)
 
 __attribute__((section(".text.entry"))) int main(void)
 {
+#if LAB6
+    syscall(SYS_print_str, "lab-6 proczero: hello world!\n");
+    long pid = syscall(SYS_fork);
+    if (pid == 0) {
+        syscall(SYS_print_str, "lab-6 child: sleeping 30 ticks\n");
+        syscall(SYS_sleep, 30);
+        syscall(SYS_exit, 1234);
+    }
+    int status = 0;
+    if (pid > 0 && syscall(SYS_wait, &status) == pid && status == 1234)
+        syscall(SYS_print_str, "lab-6 fork/sleep/wait demo PASS\n");
+    else
+        syscall(SYS_print_str, "lab-6 demo FAILED\n");
+    for (;;) {
+        if (syscall(SYS_wait, 0) == -1) syscall(SYS_sleep, 1);
+    }
+#else
 #ifdef LAB4_TEST
     if (syscall(SYS_helloworld) != 0 || syscall(SYS_helloworld) != 0)
         fail();
@@ -56,4 +73,5 @@ demo_failed:
 #endif
     while (1)
         asm volatile("" ::: "memory");
+#endif
 }

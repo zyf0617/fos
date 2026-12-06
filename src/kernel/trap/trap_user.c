@@ -30,11 +30,22 @@ void trap_user_handler(void)
         }
         else
 #endif
+        {
+#if LAB6
+            intr_on(); // 只有系统调用允许内核抢占/睡眠，trap元数据已保存。
+#endif
             syscall();
+        }
     }
     else if (cause == (SCAUSE_INTERRUPT | SCAUSE_S_TIMER))
     {
         timer_interrupt_handler();
+#if LAB6
+#ifdef LAB6_TESTING
+        proc_test_preempt(false);
+#endif
+        proc_yield();
+#endif
 #ifdef LAB4_TEST
         if (timer_get_ticks() == 3)
             printf("lab-4 user timer interrupt test passed\n");
@@ -51,7 +62,11 @@ void trap_user_handler(void)
         if (pages < 0)
         {
             printf("lab-5 stack growth failed\n");
+#if LAB6
+            proc_exit((uint64)-1);
+#else
             proc_return();
+#endif
         }
         p->ustack_npage = pages;
         printf("lab-5 stack pages=%d\n", (int)pages);
@@ -60,7 +75,11 @@ void trap_user_handler(void)
     {
         printf("lab-4 user fault: cause=%p epc=%p stval=%p\n",
                cause, p->tf->user_to_kern_epc, r_stval());
+#if LAB6
+        proc_exit((uint64)-1);
+#else
         proc_return();
+#endif
     }
     trap_user_return();
 }
@@ -77,7 +96,12 @@ void trap_user_return(void)
     tf->user_to_kern_hartid = r_tp();
     w_stvec(TRAMPOLINE + ((uint64)user_vector - (uint64)trampoline));
     w_sepc(tf->user_to_kern_epc);
-    w_sstatus((r_sstatus() & ~(SSTATUS_SPP | (1ul << 18))) | SSTATUS_SPIE);
+    uint64 status = (r_sstatus() & ~(SSTATUS_SPP | (1ul << 18))) | SSTATUS_SPIE;
+#if LAB6
+    // 本阶段只保存整数现场；显式关闭FS/VS，禁止任务共享未保存的扩展寄存器。
+    status &= ~((3ul << 13) | (3ul << 9));
+#endif
+    w_sstatus(status);
     uint64 address = TRAMPOLINE + ((uint64)user_return - (uint64)trampoline);
     ((void (*)(uint64, uint64))address)(TRAPFRAME, MAKE_SATP(p->pgtbl));
     __builtin_unreachable();

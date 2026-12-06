@@ -82,6 +82,14 @@ void trap_kernel_handler(void)
         {
         case SCAUSE_S_TIMER:
             timer_interrupt_handler();
+#if LAB6
+            if (myproc() && mycpu()->noff == 0) {
+#ifdef LAB6_TESTING
+                proc_test_preempt(true);
+#endif
+                proc_yield();
+            }
+#endif
             break;
         case SCAUSE_S_EXTERNAL:
             external_interrupt_handler();
@@ -109,6 +117,7 @@ void trap_kernel_handler(void)
 
     // 当前只处理异步中断，返回被打断的原指令。
     w_sepc(sepc);
+    w_sstatus(sstatus);
 }
 
 void external_interrupt_handler(void)

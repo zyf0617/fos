@@ -26,6 +26,9 @@ void timer_update(void)
     assert((uint64)mycpuid() == boot_hartid, "timer_update: only hart 0 may update ticks");
     spinlock_acquire(&system_timer.lk);
     system_timer.ticks++;
+#if LAB6
+    proc_wakeup(&system_timer);
+#endif
     ticks = system_timer.ticks;
     spinlock_release(&system_timer.lk);
 
@@ -45,3 +48,14 @@ uint64 timer_get_ticks(void)
     spinlock_release(&system_timer.lk);
     return ticks;
 }
+
+#if LAB6
+void timer_wait(uint64 ntick)
+{
+    spinlock_acquire(&system_timer.lk);
+    uint64 start = system_timer.ticks;
+    while (system_timer.ticks - start < ntick)
+        proc_sleep(&system_timer, &system_timer.lk);
+    spinlock_release(&system_timer.lk);
+}
+#endif

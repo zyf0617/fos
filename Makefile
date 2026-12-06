@@ -5,12 +5,45 @@ $(error unsupported PLATFORM: $(PLATFORM))
 endif
 endif
 CPUNUM ?= 2
+ifneq ($(CPUNUM),1)
 ifneq ($(CPUNUM),2)
-$(error Lab 5 QEMU requires CPUNUM=2)
+$(error CPUNUM must be 1 or 2)
+endif
 endif
 # 引入通用配置文件
 include common.mk
 .DEFAULT_GOAL := build
+
+# Lab6默认；前序实验继续使用原 ABI。
+LAB6 ?= $(if $(filter 1,$(TESTING) $(LAB5_TEST)),0,1)
+LAB6_TEST ?= 0
+ifneq ($(LAB6),0)
+ifneq ($(LAB6),1)
+$(error LAB6 must be 0 or 1)
+endif
+endif
+ifeq ($(LAB6),1)
+ifneq ($(filter 1,$(TESTING) $(LAB5_TEST)),)
+$(error LAB6 cannot be combined with Lab 3–5 test modes)
+endif
+else
+ifneq ($(CPUNUM),2)
+$(error Lab 5 QEMU requires CPUNUM=2)
+endif
+endif
+CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST)
+ifeq ($(PLATFORM),qemu)
+CFLAGS += -DNCPU=$(CPUNUM)
+endif
+ifneq ($(LAB6_TEST),0)
+ifneq ($(LAB6_TEST),1)
+$(error LAB6_TEST must be 0 or 1)
+endif
+ifneq ($(LAB6),1)
+$(error LAB6_TEST requires LAB6=1)
+endif
+CFLAGS += -DLAB6_TESTING
+endif
 
 BOOT_USER ?= 1
 SCENARIO ?= 0
@@ -69,6 +102,9 @@ endif
 ifeq ($(TESTING),1)
 UserSourceFile += tests/user_context.S
 endif
+ifeq ($(LAB6_TEST),1)
+UserSourceFile = tests/lab6_user.c tests/rr_context.S
+endif
 
 # 生成目标文件（.o）路径列表
 KernelOBJ = $(patsubst $(KernelPath)/%.S, $(TARGET)/kernel/%.o, $(filter %.S, $(KernelSourceFile)))
@@ -80,6 +116,12 @@ endif
 ifeq ($(TESTING),1)
 UserOBJ += $(TARGET)/user/user_context.o
 endif
+ifeq ($(LAB6_TEST),1)
+UserOBJ = $(TARGET)/user/lab6_user.o $(TARGET)/user/rr_context.o
+endif
+
+$(TARGET)/user/lab6_user.o: tests/lab6_user.c | $(TARGET)
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 # QEMU模拟器配置
 QEMU     = qemu-system-riscv64  # 指定QEMU程序
@@ -171,6 +213,9 @@ $(TARGET)/kernel/proc/proc.o: $(InitcodeHeader)
 $(TARGET)/user/lab5_user.o: tests/lab5_user.c | $(TARGET)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+$(TARGET)/user/rr_context.o: tests/rr_context.S | $(TARGET)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
 $(KERNEL_LD): kernel.ld $(TARGET)/build-config | $(TARGET)
 	$(CC) -E -P -x c $(if $(filter vf2,$(PLATFORM)),-DVISIONFIVE2) $< -o $@
 
@@ -188,7 +233,10 @@ clean:
 	rm -f $(InitcodeHeader)
 
 # Lab4完整验收与保留的Lab3内核态基线。
-test: test-lab5
+test: test-lab6
+
+test-lab6:
+	python3 tests/test_lab6.py
 
 test-lab5:
 	python3 tests/test_lab5.py
@@ -199,7 +247,7 @@ test-lab4:
 test-lab3:
 	python3 tests/test_lab4.py --lab3
 
-.PHONY: build run clean debug test test-lab3 test-lab4 test-lab5
+.PHONY: build run clean debug test test-lab6 test-lab3 test-lab4 test-lab5
 
 # 配置变化也必须重编译，避免测试宏或用户入口混入另一种镜像。
 $(TARGET)/build-config: FORCE | $(TARGET)

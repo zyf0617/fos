@@ -111,7 +111,9 @@ static int allocate_range(pgtbl_t root, uint64 begin, uint64 end, int perm)
     }
     pgtbl_t stage = pmem_alloc(true);
     if (!stage)
+    {
         return -1;
+    }
     for (uint64 va = begin; va < end; va += PGSIZE)
     {
         uint64 page = (uint64)pmem_alloc(false);

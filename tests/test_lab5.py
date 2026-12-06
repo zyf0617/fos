@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Lab 5 builds, resource/permission probes, real user traps, and image checks."""
 import argparse
+import hashlib
 import os
+import re
 from pathlib import Path
 import selectors
 import shutil
@@ -15,7 +17,21 @@ OUT = ROOT / 'target' / 'tests' / 'lab5'
 GROUPS = {'copy': 10, 'heap-stack': 11, 'mmap': 12, 'pagetable': 13, 'all': 14}
 
 
+def source_fingerprint(*required):
+    """Identify sources and harness; missing required inputs must fail loudly."""
+    sources = [p for p in (ROOT / 'src').rglob('*') if p.is_file()]
+    if not sources:
+        raise RuntimeError('source fingerprint: src is missing or empty')
+    sources += [ROOT / name for name in ('Makefile', 'common.mk', 'kernel.ld', 'user.ld',
+                                         'tests/test_lab5.py', *required)]
+    digest = hashlib.sha256()
+    for path in sorted(set(sources)):
+        digest.update(str(path.relative_to(ROOT)).encode() + b'\0' + path.read_bytes() + b'\0')
+    return digest.hexdigest()
+
+
 def build(name, **options):
+    options.setdefault("LAB6", 0)
     target = OUT / name
     target.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(['make', '--no-print-directory', 'build',
@@ -28,7 +44,7 @@ def build(name, **options):
     return target
 
 
-def run(name, target, markers, fault=None):
+def run(name, target, markers, fault=None, expected_user_fault=None, continued_after=None):
     command = [os.environ.get('QEMU', 'qemu-system-riscv64'), '-machine', 'virt',
                '-bios', os.environ.get('OPENSBI', 'default'), '-kernel',
                str(target / 'kernel/kernel-qemu.elf'), '-m', '130M', '-smp', '2', '-nographic']
@@ -52,7 +68,9 @@ def run(name, target, markers, fault=None):
                 process.stdin.write(b'lab5-uart\r')
                 process.stdin.flush()
                 injected = True
-            if all(marker in output for marker in markers) and b'lab5-uart\r\n' in output:
+            continued = continued_after is None or (continued_after in output and
+                re.search(rb'ticks = [0-9]+', output[output.index(continued_after) + len(continued_after):]))
+            if all(marker in output for marker in markers) and b'lab5-uart\r\n' in output and continued:
                 break
         else:
             raise RuntimeError(f'{name}: missing {[m for m in markers if m not in output]}')
@@ -62,6 +80,10 @@ def run(name, target, markers, fault=None):
                 raise RuntimeError(f'{name}: wrong fault')
             if output.find(b'ticks = 10') < output.find(b'faulted process cleaned up'):
                 raise RuntimeError(f'{name}: kernel did not continue after cleanup')
+        elif expected_user_fault:
+            cause, stval = expected_user_fault
+            if f'cause=0x{cause:016x}'.encode() not in output or f'stval=0x{stval:016x}'.encode() not in output:
+                raise RuntimeError(f'{name}: wrong expected child fault')
         elif b'user fault:' in output:
             raise RuntimeError(f'{name}: unexpected user fault')
         print(f'{name}: PASS', flush=True)
@@ -140,7 +162,7 @@ def platform_test():
     assert vsym['BSS_BEGIN'] <= vsym['CPU_stack'] < vsym['BSS_END']
     for arguments in [['build', 'PLATFORM=bad'], ['build', 'PLATFORM='], ['build', 'PLATFORM=qemu vf2'], ['build', 'CPUNUM=1'],
                       ['run', 'PLATFORM=vf2'], ['debug', 'PLATFORM=vf2']]:
-        result = subprocess.run(['make', '--no-print-directory'] + arguments, cwd=ROOT,
+        result = subprocess.run(['make', '--no-print-directory', 'LAB6=0'] + arguments, cwd=ROOT,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert result.returncode != 0, arguments
         if 'PLATFORM=vf2' in arguments:

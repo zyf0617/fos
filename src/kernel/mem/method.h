@@ -22,7 +22,7 @@ void mem_self_test(void);
 bool check_inkernel(uint64 page);
 uint32 pmem_available(bool in_kernel);
 void vm_freewalk(pgtbl_t pgtbl);
-#if defined(LAB4_TEST) || defined(LAB5_TEST)
+#if defined(LAB4_TEST) || defined(LAB5_TEST) || defined(LAB6_TESTING)
 void pmem_test_fail_after(int successful_allocations);
 void lab4_memory_test(void);
 void proc_self_test(void);

@@ -39,6 +39,7 @@ functions:
     - system_timer已初始化，调用路径只允许boot_hartid贡献共享tick。
     effects:
     - 持有system_timer.lk时递增system_timer.ticks。
+    - LAB6持timer锁时唤醒system_timer通道全部等待者。
     post:
     - 本次贡献一次递增，按uint64回绕，锁已释放。
   uint64 timer_get_ticks(void);:
@@ -107,6 +108,7 @@ functions:
     - 由kernel_vector进入，原现场为S-mode且当前SSTATUS.SIE为零。
     effects:
     - 读取sepc、sstatus、scause和stval；按scause分派S-mode时钟中断和S-mode外部中断。
+    - LAB6时钟中断完成后，若当前有进程且noff=0，proc_yield后恢复该执行流栈上的sepc/sstatus。
     post:
     - cause 5的时钟中断由timer_interrupt_handler处理，cause 9的外部中断由external_interrupt_handler处理。
     - 已识别中断处理完成后返回，由kernel_vector恢复现场；未识别异常或中断输出诊断后panic。
@@ -117,6 +119,18 @@ functions:
     - sp减少256，按trap.S中的固定偏移保存通用寄存器，调用trap_kernel_handler，然后恢复现场。
     post:
     - ra偏移0，帧基址形式的sp偏移8，gp偏移16，tp偏移24，a0偏移72，t6偏移240。
-    - tp 从保存区恢复，保持原内核 hart ID；其余已保存寄存器恢复，sp增加256后通过sret返回。
+    - tp 不从保存区恢复，保持当前执行hart ID；其余已保存寄存器恢复，sp增加256后通过sret返回。
+  void timer_wait(uint64 ntick);:
+    pre:
+    - LAB6可睡眠进程上下文，无其他自旋锁。
+    effects:
+    - 持system_timer.lk记录start；ticks-start不足ntick时在system_timer地址上睡眠。
+    post:
+    - 至少经过ntick个共享tick后返回；0不睡眠；返回时无锁，不丢失唤醒。
 lab5_delta:
 - ticks归属boot_hartid；UART只路由当前唯一用户运行核，VF2使用PLIC_SCONTEXT(h)=2*h；DT的context0仅有S7的M-mode，随后U74依次为M/S。
+lab6_delta:
+- timer_update持timer锁递增并wakeup同一timer通道，然后释放锁。
+- timer_wait持timer锁保存start，按uint64差值循环检查；不足则proc_sleep交接同一锁。
+- 内核timer设备处理完成且当前有进程/noff=0时yield；恢复后回写栈上保存的sepc/sstatus。
+- kernel_vector不恢复tp，保证迁移后使用当前hart；其他保存整数寄存器保持。

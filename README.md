@@ -1,33 +1,28 @@
-# Lab 5：用户虚拟内存与系统调用
+# Lab 6：多进程调度与生命周期
 
-本分支在 Lab 4 基础上完成用户虚拟内存管理、统一系统调用接口及双平台（QEMU / VisionFive2）构建支持。
+本分支承接 `lab5`，实现多进程调度、用户/内核时钟抢占、`fork`/`exit`/`wait` 生命周期管理、通道睡眠唤醒、定时睡眠与睡眠锁。
 
 ## 主要实现
 
-- **系统调用表（0–7）**：`helloworld`、`copyin`、`copyout`、`copyinstr`、`brk`、`mmap`、`munmap`、`printf`；`a7` 为调用号，`a0`–`a5` 为参数，`a0` 为返回值。
-- **安全用户内存复制**：逐页检查 `V/U/R/W` 权限，支持跨页复制与有界字符串复制，失败返回 `-1` 而不触发内核 panic；`printf` 最长输出 127 字节。
-- **堆与栈管理**：`brk` 按字节维护堆顶并按页增减；合法栈区缺页可自动补齐全部中间页并重试原指令。
-- **`mmap` / `munmap`**：维护按地址排序的已分配区间链与带锁的 256 节点池，支持自动首次适配、固定地址、同权限合并以及裁剪、拆分和跨段解除。
-- **事务式分配与页表回收**：多页分配先在临时页表构建，失败完整回滚；缩堆和 `munmap` 同步回收空页表页。
-- **页表复制与销毁**：保留内容与权限，用户物理页独立；用户故障后完整回收动态堆、栈和 `mmap` 资源，内核继续响应中断。
-- **平台适配**：由 OpenSBI 选定的实际 `boot_hartid` 初始化并创建首个用户进程；QEMU 与 VF2 构建产物相互隔离。
+- **进程表与多核调度（`src/kernel/proc/scheduler.c`）**：32 个进程槽，每槽带独立内核栈与 guard 页；支持 QEMU 1/2 hart 调度与安全跨核迁移。
+- **进程生命周期**：`fork` 完整复制代码/堆/栈/`mmap` 与 `trapframe`（分配失败全量回滚）；`exit` 与用户故障保留 `ZOMBIE`，`wait` 复制 32 位 `int` 退出码后回收（坏指针不消费僵尸）；首进程（PID 1）持续收养孤儿。
+- **同步与睡眠**：通道 `sleep`/`wakeup`、`timer_wait`（共享 tick 约 100ms）、睡眠锁 `sleeplock`。
+- **抢占与现场**：用户态与无自旋锁的内核态时钟中断均可抢占；仅保存整数现场，用户浮点/向量关闭。
 
-## 构建与运行
+## 系统调用表（1–10）
 
-```sh
-make build PLATFORM=qemu
-make run PLATFORM=qemu
-make build PLATFORM=vf2
-```
+| 编号 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 服务 | `brk` | `mmap` | `munmap` | `print_str` | `print_int` | `getpid` | `fork` | `wait` | `exit` | `sleep` |
 
-在 macOS 上可直接使用原生 RISC-V 工具链；使用课程解包工具链时先 `source ../env.sh`。QEMU 默认双 hart、130 MiB RAM，产物位于 `target/qemu/kernel/kernel-qemu.elf`。退出 QEMU：先按 `Ctrl-a`，再按 `x`。
-
-## 验收测试
+## 常用命令
 
 ```sh
-make test-lab5      # 等同 make test
-make test-lab4
-make test-lab3
+make build                      # 默认 QEMU 双核构建
+make run                        # fork → sleep(30) → exit(1234) → wait 演示
+make run CPUNUM=1               # 单核模式运行
+make test-lab6                  # 1/2 核自动化验收（等同 make test）
+make build PLATFORM=vf2         # VisionFive2 镜像构建（实板待验）
 ```
 
-也可按组运行：`python3 tests/test_lab5.py --group copy|heap-stack|mmap|pagetable|platform`。日志保存在 `target/tests/`。
+历史实验可通过 `make test-lab3`、`make test-lab4`、`make test-lab5` 回归验证；使用 `make run LAB6=0` 启动 Lab 5 演示。

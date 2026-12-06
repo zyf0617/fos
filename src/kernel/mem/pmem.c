@@ -4,9 +4,15 @@
 static alloc_region_t kern_region, user_region;
 // 每页的所有权位受其所在区域锁保护，重复释放不能破坏空闲链表。
 static uint8 allocated[PHYS_MEM_SIZE / PGSIZE];
-#if defined(LAB4_TEST) || defined(LAB5_TEST)
+#if defined(LAB4_TEST) || defined(LAB5_TEST) || defined(LAB6_TESTING)
+#ifdef LAB6_TESTING
+static int failures[NCPU]; // 0=disabled; count+1=injection countdown.
+#define fail_after (failures[mycpuid()])
+void pmem_test_fail_after(int count) { fail_after = count + 1; }
+#else
 static int fail_after = -1;
 void pmem_test_fail_after(int count) { fail_after = count; }
+#endif
 #endif
 
 static void region_init(alloc_region_t *region, uint64 begin, uint64 end,
@@ -61,14 +67,21 @@ void *pmem_alloc(bool in_kernel)
     page_node_t *page;
 
     spinlock_acquire(&region->lk);
-#if defined(LAB4_TEST) || defined(LAB5_TEST)
+#if defined(LAB4_TEST) || defined(LAB5_TEST) || defined(LAB6_TESTING)
+#ifdef LAB6_TESTING
+    if (fail_after == 1)
+#else
     if (fail_after == 0)
+#endif
     {
         spinlock_release(&region->lk);
         return NULL;
     }
-    if (fail_after > 0)
-        fail_after--;
+#ifdef LAB6_TESTING
+    if (fail_after > 1) fail_after--;
+#else
+    if (fail_after > 0) fail_after--;
+#endif
 #endif
     page = region->list_head.next;
     if (page != NULL)
