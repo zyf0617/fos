@@ -14,12 +14,14 @@ endif
 include common.mk
 .DEFAULT_GOAL := build
 
-# Lab6/Lab7默认；前序实验继续使用原 ABI。
+# Lab6/Lab7/Lab8默认；前序实验继续使用原 ABI。
 LAB6 ?= $(if $(filter 1,$(TESTING) $(LAB5_TEST)),0,1)
 LAB6_TEST ?= 0
 LAB7 ?= $(if $(or $(filter 0,$(LAB6)),$(filter 1,$(TESTING) $(LAB5_TEST) $(LAB6_TEST))),0,1)
 LAB7_TEST ?= 0
 LAB7_BUF_TEST ?= $(LAB7_TEST)
+LAB8 ?= $(if $(or $(filter 0,$(LAB6) $(LAB7)),$(filter 1,$(TESTING) $(LAB5_TEST) $(LAB6_TEST) $(LAB7_TEST))),0,1)
+LAB8_TEST ?= 0
 ifneq ($(LAB6),0)
 ifneq ($(LAB6),1)
 $(error LAB6 must be 0 or 1)
@@ -30,9 +32,19 @@ ifneq ($(LAB7),1)
 $(error LAB7 must be 0 or 1)
 endif
 endif
+ifneq ($(LAB8),0)
+ifneq ($(LAB8),1)
+$(error LAB8 must be 0 or 1)
+endif
+endif
 ifeq ($(LAB7),1)
 ifneq ($(LAB6),1)
 $(error LAB7 requires LAB6=1)
+endif
+endif
+ifeq ($(LAB8),1)
+ifneq ($(LAB7),1)
+$(error LAB8 requires LAB7=1)
 endif
 endif
 ifeq ($(LAB6),1)
@@ -44,9 +56,12 @@ ifneq ($(CPUNUM),2)
 $(error Lab 5 QEMU requires CPUNUM=2)
 endif
 endif
-CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST) -DLAB7=$(LAB7) -DLAB7_TEST=$(LAB7_TEST)
+CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST) -DLAB7=$(LAB7) -DLAB7_TEST=$(LAB7_TEST) -DLAB8=$(LAB8)
 ifeq ($(LAB7_BUF_TEST),1)
 CFLAGS += -DLAB7_BUF_TEST
+endif
+ifeq ($(LAB8_TEST),1)
+CFLAGS += -DLAB8_TEST
 endif
 ifeq ($(PLATFORM),qemu)
 CFLAGS += -DNCPU=$(CPUNUM)
@@ -264,11 +279,11 @@ clean:
 	rm -rf $(TARGET)
 	rm -f $(InitcodeHeader)
 
-# Lab7默认验收；旧实验保留各自测试入口。
-test: test-lab7
+# Lab8默认验收；旧实验保留各自测试入口。
+test: test-lab8
 
-test-lab7:
-	python3 tests/test_lab7.py
+test-lab8:
+	python3 tests/test_lab8.py
 
 test-lab6:
 	python3 tests/test_lab6.py
@@ -282,7 +297,7 @@ test-lab4:
 test-lab3:
 	python3 tests/test_lab4.py --lab3
 
-.PHONY: build run clean debug test test-lab7 test-lab6 test-lab3 test-lab4 test-lab5
+.PHONY: build run clean debug test test-lab8 test-lab6 test-lab3 test-lab4 test-lab5
 
 # 配置变化也必须重编译，避免测试宏或用户入口混入另一种镜像。
 $(TARGET)/build-config: FORCE | $(TARGET)
