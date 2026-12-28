@@ -51,7 +51,7 @@ static void copy_test(void)
 {
     uint64 tf;
     pgtbl_t root = make_test_root(&tf);
-    assert(uvm_heap_grow(root, USER_HEAP_BASE, 2 * PGSIZE) == USER_HEAP_BASE + 2 * PGSIZE,
+    assert(uvm_heap_grow(root, USER_HEAP_BASE, 2 * PGSIZE, PTE_R | PTE_W) == USER_HEAP_BASE + 2 * PGSIZE,
            "lab5 copy: allocate");
     char input[] = "cross-page", output[sizeof(input)];
     uint64 at = USER_HEAP_BASE + PGSIZE - 3;
@@ -97,8 +97,8 @@ static void heap_stack_test(void)
     uint64 tf;
     pgtbl_t root = make_test_root(&tf);
     snapshot_t before = snapshot(root);
-    assert(uvm_heap_grow(root, USER_HEAP_BASE, 0) == USER_HEAP_BASE &&
-           uvm_heap_grow(root, MMAP_BEGIN, 1) == 0 &&
+    assert(uvm_heap_grow(root, USER_HEAP_BASE, 0, PTE_R | PTE_W) == USER_HEAP_BASE &&
+           uvm_heap_grow(root, MMAP_BEGIN, 1, PTE_R | PTE_W) == 0 &&
            uvm_heap_ungrow(root, USER_HEAP_BASE, 1) == 0, "lab5 heap: bounds");
     unchanged(root, before);
     // 跨2MiB边界，强制创建多个最低层页表。每个失败点都校验原树逐项相同。
@@ -107,7 +107,7 @@ static void heap_stack_test(void)
     for (int n = 0; n < 16; n++)
     {
         pmem_test_fail_after(n);
-        uint64 result = uvm_heap_grow(root, top, 3 * PGSIZE);
+        uint64 result = uvm_heap_grow(root, top, 3 * PGSIZE, PTE_R | PTE_W);
         pmem_test_fail_after(-1);
         if (result)
         {
@@ -121,13 +121,13 @@ static void heap_stack_test(void)
     assert(success, "lab5 heap: no successful transaction");
     // 跨1GiB边界同时产生两级新页表；缩回后应立即归还，不等进程退出。
     const uint64 distant = (1ul << 30) - PGSIZE;
-    assert(uvm_heap_grow(root, distant, 3 * PGSIZE) == distant + 3 * PGSIZE &&
+    assert(uvm_heap_grow(root, distant, 3 * PGSIZE, PTE_R | PTE_W) == distant + 3 * PGSIZE &&
            uvm_heap_ungrow(root, distant + 3 * PGSIZE, 3 * PGSIZE) == distant,
            "lab5 heap: cross root boundary");
     unchanged(root, before);
-    assert(uvm_heap_grow(root, USER_HEAP_BASE, 1) == USER_HEAP_BASE + 1, "lab5 heap: subpage grow");
+    assert(uvm_heap_grow(root, USER_HEAP_BASE, 1, PTE_R | PTE_W) == USER_HEAP_BASE + 1, "lab5 heap: subpage grow");
     uint32 user = pmem_available(false);
-    assert(uvm_heap_grow(root, USER_HEAP_BASE + 1, 7) == USER_HEAP_BASE + 8 &&
+    assert(uvm_heap_grow(root, USER_HEAP_BASE + 1, 7, PTE_R | PTE_W) == USER_HEAP_BASE + 8 &&
            pmem_available(false) == user &&
            uvm_heap_ungrow(root, USER_HEAP_BASE + 8, 7) == USER_HEAP_BASE + 1 &&
            pmem_available(false) == user, "lab5 heap: byte top");
@@ -237,7 +237,7 @@ static void pagetable_test(void)
 {
     uint64 tf_old, tf_new;
     pgtbl_t old = make_test_root(&tf_old), new = make_test_root(&tf_new);
-    assert(uvm_heap_grow(old, USER_HEAP_BASE, 2 * PGSIZE), "lab5 clone: heap alloc");
+    assert(uvm_heap_grow(old, USER_HEAP_BASE, 2 * PGSIZE, PTE_R | PTE_W), "lab5 clone: heap alloc");
     uint64 code = (uint64)pmem_alloc(false), stack = (uint64)pmem_alloc(false), map = (uint64)pmem_alloc(false);
     assert(code && stack && map &&
            !vm_mappages(old, USER_BASE, code, PGSIZE, PTE_R | PTE_X | PTE_U) &&

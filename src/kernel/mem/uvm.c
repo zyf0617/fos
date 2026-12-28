@@ -195,12 +195,12 @@ static void release_range(pgtbl_t root, uint64 begin, uint64 end)
     prune_empty(root, 2, begin, end - 1);
 }
 
-uint64 uvm_heap_grow(pgtbl_t root, uint64 top, uint32 len)
+uint64 uvm_heap_grow(pgtbl_t root, uint64 top, uint32 len, int flag)
 {
-    if (!root || top < USER_HEAP_BASE || top > MMAP_BEGIN || len > MMAP_BEGIN - top)
+    if (!root || top < USER_BASE || top > MMAP_BEGIN || len > MMAP_BEGIN - top)
         return 0;
     uint64 next = top + len;
-    return allocate_range(root, round_up(top), round_up(next), PTE_R | PTE_W) ? 0 : next;
+    return allocate_range(root, round_up(top), round_up(next), flag) ? 0 : next;
 }
 
 uint64 uvm_heap_ungrow(pgtbl_t root, uint64 top, uint32 len)

@@ -10,6 +10,13 @@ void assert(bool condition, const char *warning);
 void print_panic_test(int scenario);
 #endif
 
+/* console.c: 行缓冲控制台 */
+
+void cons_init(void);
+uint32 cons_write(uint32 len, uint64 src, bool is_user_src);
+uint32 cons_read(uint32 len, uint64 dst, bool is_user_dst);
+void cons_edit(int c);
+
 /* uart.c: UART驱动函数 */
 
 void uart_init(void);

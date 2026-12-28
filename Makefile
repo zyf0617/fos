@@ -14,7 +14,7 @@ endif
 include common.mk
 .DEFAULT_GOAL := build
 
-# Lab6/Lab7/Lab8默认；前序实验继续使用原 ABI。
+# Lab6/Lab7/Lab8/Lab9默认；前序实验继续使用原 ABI。
 LAB6 ?= $(if $(filter 1,$(TESTING) $(LAB5_TEST)),0,1)
 LAB6_TEST ?= 0
 LAB7 ?= $(if $(or $(filter 0,$(LAB6)),$(filter 1,$(TESTING) $(LAB5_TEST) $(LAB6_TEST))),0,1)
@@ -22,6 +22,8 @@ LAB7_TEST ?= 0
 LAB7_BUF_TEST ?= $(LAB7_TEST)
 LAB8 ?= $(if $(or $(filter 0,$(LAB6) $(LAB7)),$(filter 1,$(TESTING) $(LAB5_TEST) $(LAB6_TEST) $(LAB7_TEST))),0,1)
 LAB8_TEST ?= 0
+LAB9 ?= $(if $(or $(filter 0,$(LAB6) $(LAB7) $(LAB8)),$(filter 1,$(TESTING) $(LAB5_TEST) $(LAB6_TEST) $(LAB7_TEST) $(LAB8_TEST))),0,1)
+LAB9_TEST_NAME ?= test_1
 ifneq ($(LAB6),0)
 ifneq ($(LAB6),1)
 $(error LAB6 must be 0 or 1)
@@ -37,6 +39,11 @@ ifneq ($(LAB8),1)
 $(error LAB8 must be 0 or 1)
 endif
 endif
+ifneq ($(LAB9),0)
+ifneq ($(LAB9),1)
+$(error LAB9 must be 0 or 1)
+endif
+endif
 ifeq ($(LAB7),1)
 ifneq ($(LAB6),1)
 $(error LAB7 requires LAB6=1)
@@ -45,6 +52,11 @@ endif
 ifeq ($(LAB8),1)
 ifneq ($(LAB7),1)
 $(error LAB8 requires LAB7=1)
+endif
+endif
+ifeq ($(LAB9),1)
+ifneq ($(LAB8),1)
+$(error LAB9 requires LAB8=1)
 endif
 endif
 ifeq ($(LAB6),1)
@@ -56,7 +68,10 @@ ifneq ($(CPUNUM),2)
 $(error Lab 5 QEMU requires CPUNUM=2)
 endif
 endif
-CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST) -DLAB7=$(LAB7) -DLAB7_TEST=$(LAB7_TEST) -DLAB8=$(LAB8)
+CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST) -DLAB7=$(LAB7) -DLAB7_TEST=$(LAB7_TEST) -DLAB8=$(LAB8) -DLAB9=$(LAB9)
+ifeq ($(LAB9),1)
+CFLAGS += -DLAB9_TEST_NAME=\"$(LAB9_TEST_NAME)\"
+endif
 ifeq ($(LAB7_BUF_TEST),1)
 CFLAGS += -DLAB7_BUF_TEST
 endif
@@ -114,6 +129,7 @@ MKFSPath = src/mkfs
 KERNEL_LD = $(TARGET)/kernel/kernel.ld
 # 用户程序链接脚本 (用户程序从USER_BASE = 0x1000开始执行)
 USER_LD    = user.ld
+USER_TEST_LD = user_test.ld
 # 定义内核目标文件路径
 ELFKernel = $(TARGET)/kernel/kernel-$(PLATFORM).elf
 NakedKernel = $(TARGET)/kernel/kernel-$(PLATFORM).bin
@@ -128,7 +144,15 @@ DISKIMG = $(TARGET)/mkfs/disk.img
 KernelSourceFile = $(wildcard $(KernelPath)/*.c) $(wildcard $(KernelPath)/*.S)
 KernelSourceFile += $(wildcard $(KernelPath)/*/*.c) $(wildcard $(KernelPath)/*/*.S)
 # 收集用户态源代码文件
-UserSourceFile = $(wildcard $(UserPath)/*.c)
+ifeq ($(LAB9),1)
+UserSourceFile = $(UserPath)/initcode.c
+USER_LIB_C     = $(UserPath)/syscall.c $(UserPath)/help.c
+USER_TEST_C    = $(filter-out $(UserPath)/initcode.c $(USER_LIB_C), $(wildcard $(UserPath)/*.c))
+else
+UserSourceFile = $(UserPath)/initcode.c
+USER_LIB_C     =
+USER_TEST_C    =
+endif
 ifeq ($(LAB5_TEST),1)
 UserSourceFile = tests/lab5_user.c
 endif
@@ -143,6 +167,9 @@ endif
 KernelOBJ = $(patsubst $(KernelPath)/%.S, $(TARGET)/kernel/%.o, $(filter %.S, $(KernelSourceFile)))
 KernelOBJ += $(patsubst $(KernelPath)/%.c, $(TARGET)/kernel/%.o, $(filter %.c, $(KernelSourceFile)))
 UserOBJ = $(patsubst $(UserPath)/%.c, $(TARGET)/user/%.o, $(filter %.c, $(UserSourceFile)))
+USER_LIB_OBJ = $(patsubst $(UserPath)/%.c, $(TARGET)/user/%.o, $(USER_LIB_C))
+USER_TEST_OBJ = $(patsubst $(UserPath)/%.c, $(TARGET)/user/%.o, $(USER_TEST_C))
+USER_TEST_ELF = $(patsubst $(UserPath)/%.c, $(TARGET)/user/%.elf, $(USER_TEST_C))
 ifeq ($(LAB5_TEST),1)
 UserOBJ = $(TARGET)/user/lab5_user.o
 endif
@@ -176,7 +203,7 @@ QEMUGDB = $(shell if $(QEMU) -help | grep -q '^-gdb'; \
 # 引入编译器生成的依赖文件(.d)
 # CFLAGS中的-MD会为每个.o生成同名的.d文件, 里面记录了该目标文件依赖的所有头文件
 # 不引入它们的话, 修改头文件(例如timer/type.h中的INTERVAL)不会触发重新编译
--include $(KernelOBJ:.o=.d) $(UserOBJ:.o=.d)
+-include $(KernelOBJ:.o=.d) $(UserOBJ:.o=.d) $(USER_LIB_OBJ:.o=.d) $(USER_TEST_OBJ:.o=.d)
 
 # 生成GDB初始化文件
 .gdbinit: .gdbinit.tmpl-riscv
@@ -207,9 +234,15 @@ else
 build: $(TARGET) $(ELFKernel)
 endif
 
+ifeq ($(LAB9),1)
+$(DISKIMG): $(MKFSPath)/mkfs.c $(MKFSPath)/mkfs.h $(USER_TEST_ELF) | $(TARGET)
+	gcc -std=gnu11 -Wall -Werror -Wno-error=unused-but-set-variable -I. -o $(TARGET)/mkfs/mkfs $(MKFSPath)/mkfs.c
+	$(TARGET)/mkfs/mkfs $@ $(USER_TEST_ELF)
+else
 $(DISKIMG): $(MKFSPath)/mkfs.c $(MKFSPath)/mkfs.h | $(TARGET)
 	gcc -std=gnu11 -Wall -Werror -Wno-error=unused-but-set-variable -I. -o $(TARGET)/mkfs/mkfs $(MKFSPath)/mkfs.c
 	$(TARGET)/mkfs/mkfs $@
+endif
 
 # 创建输出目录结构（如果不存在）
 .PHONY: $(TARGET)
@@ -236,8 +269,15 @@ $(TARGET)/kernel/%.o: $(KernelPath)/%.c | $(TARGET)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # 编译用户态程序
+$(TARGET)/user/test_%.o: $(UserPath)/test_%.c | $(TARGET)
+	$(CC) $(CFLAGS) -Wno-main -c -o $@ $<
+
 $(TARGET)/user/%.o: $(UserPath)/%.c | $(TARGET)
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+# 链接测试程序ELF (main位于USER_BASE, 由user_test.ld保证, 没有单页限制)
+$(TARGET)/user/%.elf: $(TARGET)/user/%.o $(USER_LIB_OBJ) $(USER_TEST_LD)
+	$(LD) $(LDFLAGS) -s -T $(USER_TEST_LD) $< $(USER_LIB_OBJ) -o $@
 
 $(TARGET)/user/user_context.o: tests/user_context.S | $(TARGET)
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -279,11 +319,11 @@ clean:
 	rm -rf $(TARGET)
 	rm -f $(InitcodeHeader)
 
-# Lab8默认验收；旧实验保留各自测试入口。
-test: test-lab8
+# Lab9默认验收；旧实验保留各自测试入口。
+test: test-lab9
 
-test-lab8:
-	python3 tests/test_lab8.py
+test-lab9:
+	python3 tests/test_lab9.py
 
 test-lab6:
 	python3 tests/test_lab6.py
@@ -297,7 +337,7 @@ test-lab4:
 test-lab3:
 	python3 tests/test_lab4.py --lab3
 
-.PHONY: build run clean debug test test-lab8 test-lab6 test-lab3 test-lab4 test-lab5
+.PHONY: build run clean debug test test-lab9 test-lab6 test-lab3 test-lab4 test-lab5
 
 # 配置变化也必须重编译，避免测试宏或用户入口混入另一种镜像。
 $(TARGET)/build-config: FORCE | $(TARGET)
@@ -305,12 +345,12 @@ $(TARGET)/build-config: FORCE | $(TARGET)
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
 
-$(KernelOBJ) $(UserOBJ): $(TARGET)/build-config
+$(KernelOBJ) $(UserOBJ) $(USER_LIB_OBJ) $(USER_TEST_OBJ): $(TARGET)/build-config
 FORCE:
 .PHONY: FORCE
 
 # GNU make 3.81按秒比较文件时间；配置快速切换时不能仅依赖stamp的mtime。
 CONFIG_CHANGED := $(shell printf '%s\n' '$(CC)' '$(LD)' '$(OBJCOPY)' '$(CFLAGS)' '$(LDFLAGS)' '$(CPUNUM)' | cmp -s - $(TARGET)/build-config || echo yes)
 ifeq ($(CONFIG_CHANGED),yes)
-$(KernelOBJ) $(UserOBJ) $(ELFUser) $(NakedUser) $(InitcodeHeader) $(ELFKernel) $(KERNEL_LD): FORCE
+$(KernelOBJ) $(UserOBJ) $(USER_LIB_OBJ) $(USER_TEST_OBJ) $(USER_TEST_ELF) $(ELFUser) $(NakedUser) $(InitcodeHeader) $(ELFKernel) $(KERNEL_LD): FORCE
 endif

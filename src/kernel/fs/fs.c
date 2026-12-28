@@ -5,6 +5,220 @@
 #if LAB7
 super_block_t sb; /* 超级块 */
 
+#if LAB9
+static file_t file_table[N_FILE];
+static spinlock_t lk_file_table;
+
+// 初始化全局打开文件表与保护锁
+void file_init(void)
+{
+    spinlock_init(&lk_file_table, "file_table");
+    memset(file_table, 0, sizeof(file_table));
+}
+
+// 从 file_table 分配一个空闲 file 项并置 ref = 1，耗尽返回 NULL
+file_t *file_alloc(void)
+{
+    spinlock_acquire(&lk_file_table);
+    for (int i = 0; i < N_FILE; i++) {
+        if (file_table[i].ref == 0) {
+            file_table[i].ref = 1;
+            file_table[i].ip = NULL;
+            file_table[i].readable = false;
+            file_table[i].writbale = false;
+            file_table[i].offset = 0;
+            spinlock_release(&lk_file_table);
+            return &file_table[i];
+        }
+    }
+    spinlock_release(&lk_file_table);
+    return NULL;
+}
+
+// 按指定模式打开（或创建）文件，校验目录写与设备权限，失败返回 NULL
+file_t *file_open(char *path, uint32 open_mode)
+{
+    if (path == NULL || path[0] == '\0')
+        return NULL;
+
+    inode_t *ip = path_to_inode(path);
+    if (ip == NULL) {
+        if (open_mode & FILE_OPEN_CREATE)
+            ip = path_create_inode(path, INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
+        if (ip == NULL)
+            return NULL;
+    }
+
+    inode_lock(ip);
+    if (ip->disk_info.type == INODE_TYPE_DIR && (open_mode & FILE_OPEN_WRITE)) {
+        inode_unlock(ip);
+        inode_put(ip);
+        return NULL;
+    }
+    if (ip->disk_info.type == INODE_TYPE_DIVICE &&
+        !device_open_check((uint16)ip->disk_info.major, open_mode)) {
+        inode_unlock(ip);
+        inode_put(ip);
+        return NULL;
+    }
+    inode_unlock(ip);
+
+    file_t *f = file_alloc();
+    if (f == NULL) {
+        inode_put(ip);
+        return NULL;
+    }
+    f->ip = ip;
+    f->readable = (open_mode & FILE_OPEN_READ) != 0;
+    f->writbale = (open_mode & FILE_OPEN_WRITE) != 0;
+    f->offset = 0;
+    return f;
+}
+
+// 减少 file 引用计数；归零时清空槽位并释放关联 inode
+void file_close(file_t *file)
+{
+    if (file == NULL)
+        return;
+
+    spinlock_acquire(&lk_file_table);
+    assert(file->ref > 0, "file_close: ref == 0");
+    file->ref--;
+    if (file->ref > 0) {
+        spinlock_release(&lk_file_table);
+        return;
+    }
+    inode_t *ip = file->ip;
+    file->ip = NULL;
+    file->readable = false;
+    file->writbale = false;
+    file->offset = 0;
+    spinlock_release(&lk_file_table);
+
+    if (ip != NULL)
+        inode_put(ip);
+}
+
+// 按文件类型分发读取操作并推进数据文件偏移量，返回实际读取字节数
+uint32 file_read(file_t *file, uint32 len, uint64 dst, bool is_user_dst)
+{
+    if (file == NULL || !file->readable || file->ip == NULL)
+        return 0;
+
+    inode_t *ip = file->ip;
+    inode_lock(ip);
+    uint16 type = (uint16)ip->disk_info.type;
+    uint16 major = (uint16)ip->disk_info.major;
+    if (type == INODE_TYPE_DIVICE) {
+        // 读取设备前先释放 inode 睡眠锁，避免阻塞式 stdin 长期持锁
+        inode_unlock(ip);
+        return device_read_data(major, len, dst, is_user_dst);
+    }
+
+    uint32 n = 0;
+    if (type == INODE_TYPE_DATA) {
+        n = inode_read_data(ip, file->offset, len, (void *)dst, is_user_dst);
+        file->offset += n;
+    } else if (type == INODE_TYPE_DIR) {
+        n = dentry_transmit(ip, dst, len, is_user_dst);
+    }
+    inode_unlock(ip);
+    return n;
+}
+
+// 按文件类型分发写入操作并推进数据文件偏移量，返回实际写入字节数
+uint32 file_write(file_t *file, uint32 len, uint64 src, bool is_user_src)
+{
+    if (file == NULL || !file->writbale || file->ip == NULL)
+        return 0;
+
+    inode_t *ip = file->ip;
+    inode_lock(ip);
+    uint16 type = (uint16)ip->disk_info.type;
+    uint16 major = (uint16)ip->disk_info.major;
+    if (type == INODE_TYPE_DIVICE) {
+        inode_unlock(ip);
+        return device_write_data(major, len, src, is_user_src);
+    }
+
+    uint32 n = 0;
+    if (type == INODE_TYPE_DATA) {
+        n = inode_write_data(ip, file->offset, len, (void *)src, is_user_src);
+        file->offset += n;
+    }
+    inode_unlock(ip);
+    return n;
+}
+
+// 调整普通数据文件的读写偏移（越界钳制到 [0, size]），失败返回 (uint32)-1
+uint32 file_lseek(file_t *file, uint32 lseek_offset, uint32 lseek_flag)
+{
+    if (file == NULL || file->ip == NULL)
+        return (uint32)-1;
+
+    inode_lock(file->ip);
+    if (file->ip->disk_info.type != INODE_TYPE_DATA) {
+        inode_unlock(file->ip);
+        return (uint32)-1;
+    }
+    uint32 size = file->ip->disk_info.size;
+    inode_unlock(file->ip);
+
+    uint32 new_off = file->offset;
+    switch (lseek_flag) {
+    case FILE_LSEEK_SET:
+        new_off = lseek_offset > size ? size : lseek_offset;
+        break;
+    case FILE_LSEEK_ADD:
+        if (file->offset >= size || lseek_offset > size - file->offset)
+            new_off = size;
+        else
+            new_off = file->offset + lseek_offset;
+        break;
+    case FILE_LSEEK_SUB:
+        if (lseek_offset > file->offset)
+            new_off = 0;
+        else
+            new_off = file->offset - lseek_offset;
+        break;
+    default:
+        return (uint32)-1;
+    }
+
+    file->offset = new_off;
+    return new_off;
+}
+
+// 在 lk_file_table 保护下递增 file 引用计数
+file_t *file_dup(file_t *file)
+{
+    assert(file != NULL, "file_dup: NULL file");
+    spinlock_acquire(&lk_file_table);
+    assert(file->ref > 0, "file_dup: ref == 0");
+    file->ref++;
+    spinlock_release(&lk_file_table);
+    return file;
+}
+
+// 填充 file_stat_t 并拷贝至用户空间，成功返回 0，失败返回 (uint32)-1
+uint32 file_get_stat(file_t *file, uint64 user_dst)
+{
+    if (file == NULL || file->ip == NULL)
+        return (uint32)-1;
+
+    file_stat_t st;
+    inode_lock(file->ip);
+    st.type = (uint16)file->ip->disk_info.type;
+    st.nlink = (uint16)file->ip->disk_info.nlink;
+    st.size = file->ip->disk_info.size;
+    st.inode_num = file->ip->inode_num;
+    st.offset = file->offset;
+    inode_unlock(file->ip);
+
+    return uvm_copyout(myproc()->pgtbl, user_dst, (uint64)&st, sizeof(st)) ? (uint32)-1 : 0;
+}
+#endif
+
 // 打印超级块描述的磁盘布局信息
 static void sb_print(void)
 {
@@ -22,246 +236,7 @@ static void sb_print(void)
         (int)((unsigned long long)(sb.total_blocks) * sb.block_size / 1024 / 1024), sb.total_inodes);
 }
 
-#ifdef LAB8_TEST
-#if LAB4_SCENARIO == 2
-static char lab8_big_src[PGSIZE * 5];
-#endif
-
-static void lab8_run_tests(void)
-{
-#if LAB4_SCENARIO == 1
-    printf("============= test begin =============\n\n");
-    inode_t *rooti = inode_get(ROOT_INODE);
-    inode_lock(rooti);
-    inode_print(rooti, "root");
-    inode_unlock(rooti);
-    inode_put(rooti);
-
-    bitmap_print(false);
-
-    inode_t *ip_1 = inode_create(INODE_TYPE_DIR, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    inode_t *ip_2 = inode_create(INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    inode_lock(ip_1);
-    inode_lock(ip_2);
-    inode_dup(ip_2);
-
-    inode_print(ip_1, "dir");
-    inode_print(ip_2, "data");
-
-    bitmap_print(false);
-
-    ip_1->disk_info.nlink = 0;
-    ip_2->disk_info.nlink = 0;
-    inode_unlock(ip_1);
-    inode_unlock(ip_2);
-    inode_put(ip_1);
-    inode_put(ip_2);
-
-    bitmap_print(false);
-
-    inode_put(ip_2);
-
-    bitmap_print(false);
-
-    printf("============= test end =============\n\n");
-    printf("lab-8 test-1 DONE\n");
-#elif LAB4_SCENARIO == 2
-    printf("============= test begin =============\n\n");
-
-    int small_src[10], small_dst[10];
-    for (int i = 0; i < 10; i++)
-        small_src[i] = i;
-
-    inode_t *ip_1 = inode_create(INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    inode_lock(ip_1);
-    inode_print(ip_1, "small_data");
-
-    printf("writing data...\n\n");
-    uint32 cut_len = 10 * sizeof(int);
-    for (uint32 offset = 0; offset < 400 * cut_len; offset += cut_len) {
-        uint32 len = inode_write_data(ip_1, offset, cut_len, small_src, false);
-        assert(len == cut_len, "write fail 1!");
-    }
-    inode_print(ip_1, "small_data");
-
-    uint32 len = inode_read_data(ip_1, 120 * cut_len + 4, cut_len, small_dst, false);
-    assert(len == cut_len, "read fail 1!");
-    printf("read data:");
-    for (int i = 0; i < 10; i++)
-        printf(" %d", small_dst[i]);
-    printf("\n\n");
-
-    ip_1->disk_info.nlink = 0;
-    inode_unlock(ip_1);
-    inode_put(ip_1);
-
-    char big_dst[9];
-    big_dst[8] = 0;
-    for (uint32 i = 0; i < 5 * (PGSIZE / 8); i++)
-        for (uint32 j = 0; j < 8; j++)
-            lab8_big_src[i * 8 + j] = (char)('A' + j);
-
-    inode_t *ip_2 = inode_create(INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    inode_lock(ip_2);
-    inode_print(ip_2, "big_data");
-
-    printf("writing data...\n\n");
-    cut_len = PGSIZE * 4 + 1110;
-    const uint32 big_iters = 600; // ~10.5 MB (> 2058 blocks -> exercises double-indirect)
-    for (uint32 offset = 0; offset < cut_len * big_iters; offset += cut_len) {
-        len = inode_write_data(ip_2, offset, cut_len, lab8_big_src, false);
-        assert(len == cut_len, "write fail 2!");
-    }
-    inode_print(ip_2, "big_data");
-    assert(ip_2->disk_info.index[INODE_INDEX_2] != 0, "big_data: double indirect not used");
-
-    len = inode_read_data(ip_2, cut_len * big_iters - 8, 8, big_dst, false);
-    assert(len == 8, "read fail 2!");
-    printf("read data: %s\n", big_dst);
-
-    ip_2->disk_info.nlink = 0;
-    inode_unlock(ip_2);
-    inode_put(ip_2);
-
-    bitmap_print(false);
-    printf("============= test end =============\n");
-    printf("lab-8 test-2 DONE\n");
-#elif LAB4_SCENARIO == 3
-    printf("============= test begin =============\n\n");
-    char tmp[10];
-    tmp[9] = 0;
-    uint32 cutlen = 9;
-    inode_t *rooti = inode_get(ROOT_INODE);
-
-    inode_lock(rooti);
-    uint32 inode_num_1 = dentry_search(rooti, "ABCD.txt");
-    uint32 inode_num_2 = dentry_search(rooti, "abcd.txt");
-    uint32 inode_num_3 = dentry_search(rooti, ".");
-    if (inode_num_1 == INVALID_INODE_NUM ||
-        inode_num_2 == INVALID_INODE_NUM ||
-        inode_num_3 == INVALID_INODE_NUM) {
-        panic("invalid inode num!");
-    }
-    dentry_print(rooti);
-    inode_unlock(rooti);
-
-    inode_t *ip_1 = inode_get(inode_num_1);
-    inode_lock(ip_1);
-    inode_t *ip_2 = inode_get(inode_num_2);
-    inode_lock(ip_2);
-    inode_t *ip_3 = inode_get(inode_num_3);
-    inode_lock(ip_3);
-
-    inode_print(ip_1, "ABCD.txt");
-    inode_print(ip_2, "abcd.txt");
-    inode_print(ip_3, "root");
-
-    uint32 len = inode_read_data(ip_1, 0, cutlen, tmp, false);
-    assert(len == cutlen, "read fail 1!");
-    printf("\nread data: %s\n", tmp);
-
-    len = inode_read_data(ip_2, 0, cutlen, tmp, false);
-    assert(len == cutlen, "read fail 2!");
-    printf("read data: %s\n\n", tmp);
-
-    inode_unlock(ip_1);
-    inode_unlock(ip_2);
-    inode_unlock(ip_3);
-    inode_put(ip_1);
-    inode_put(ip_2);
-    inode_put(ip_3);
-
-    inode_lock(rooti);
-    ip_1 = inode_create(INODE_TYPE_DIR, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    uint32 offset = dentry_create(rooti, ip_1->inode_num, "new_dir");
-    inode_num_1 = dentry_search(rooti, "new_dir");
-    printf("new dentry offset = %d\n", offset);
-    printf("new dentry inode_num = %d\n\n", inode_num_1);
-    dentry_print(rooti);
-
-    inode_num_2 = dentry_delete(rooti, "new_dir");
-    assert(inode_num_1 == inode_num_2, "inode num is not equal!");
-    dentry_print(rooti);
-    inode_unlock(rooti);
-
-    inode_lock(ip_1);
-    ip_1->disk_info.nlink = 0;
-    inode_unlock(ip_1);
-    inode_put(ip_1);
-    inode_put(rooti);
-
-    printf("============= test end =============\n");
-    printf("lab-8 test-3 DONE\n");
-#elif LAB4_SCENARIO == 4
-    printf("============= test begin =============\n\n");
-    inode_t *rooti = inode_get(ROOT_INODE);
-    inode_t *ip_1 = inode_create(INODE_TYPE_DIR, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    inode_t *ip_2 = inode_create(INODE_TYPE_DIR, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    inode_t *ip_3 = inode_create(INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-
-    inode_lock(rooti);
-    inode_lock(ip_1);
-    inode_lock(ip_2);
-    inode_lock(ip_3);
-
-    if (dentry_create(rooti, ip_1->inode_num, "AABBC") == (uint32)-1)
-        panic("dentry_create fail 1!");
-    if (dentry_create(ip_1, ip_2->inode_num, "aaabb") == (uint32)-1)
-        panic("dentry_create fail 2!");
-    if (dentry_create(ip_2, ip_3->inode_num, "file.txt") == (uint32)-1)
-        panic("dentry_create fail 3!");
-
-    char tmp1[] = "This is file context!";
-    char tmp2[32];
-    inode_write_data(ip_3, 0, sizeof(tmp1), tmp1, false);
-
-    inode_rw(rooti, true);
-    inode_rw(ip_1, true);
-    inode_rw(ip_2, true);
-
-    inode_unlock(rooti);
-    inode_unlock(ip_1);
-    inode_unlock(ip_2);
-    inode_unlock(ip_3);
-    inode_put(rooti);
-    inode_put(ip_1);
-    inode_put(ip_2);
-    inode_put(ip_3);
-
-    char *path = "///AABBC///aaabb/file.txt";
-    char name[MAXLEN_FILENAME];
-
-    inode_t *ip_4 = path_to_inode(path);
-    if (ip_4 == NULL)
-        panic("invalid ip_4");
-
-    inode_t *ip_5 = path_to_parent_inode(path, name);
-    if (ip_5 == NULL)
-        panic("invalid ip_5");
-
-    printf("get a name = %s\n\n", name);
-
-    inode_lock(ip_4);
-    inode_lock(ip_5);
-
-    inode_print(ip_4, "file.txt");
-    inode_print(ip_5, "aaabb");
-
-    inode_read_data(ip_4, 0, 32, tmp2, false);
-    printf("read data: %s\n\n", tmp2);
-
-    inode_unlock(ip_4);
-    inode_unlock(ip_5);
-    inode_put(ip_4);
-    inode_put(ip_5);
-
-    printf("============= test end =============\n");
-    printf("lab-8 test-4 DONE\n");
-#endif
-}
-#endif
-
-// 初始化块缓存、读取校验超级块并初始化 inode 缓存
+// 初始化块缓存、超级块、inode 缓存、打开文件表与设备节点
 void fs_init(void)
 {
     buffer_init();
@@ -277,8 +252,9 @@ void fs_init(void)
 #if LAB8
     inode_init();
 #endif
-#ifdef LAB8_TEST
-    lab8_run_tests();
+#if LAB9
+    file_init();
+    device_init();
 #endif
 }
 #endif

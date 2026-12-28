@@ -35,6 +35,9 @@ uint64 proc_fork(void);
 uint64 proc_wait(uint64 status);
 void proc_yield(void);
 void proc_exit(uint64 status) __attribute__((noreturn));
+#if LAB9
+int proc_exec(char *path, char **argv);
+#endif
 #endif
 
 #ifdef LAB6_TESTING

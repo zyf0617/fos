@@ -75,11 +75,19 @@ typedef struct trapframe
 // 外部结构体
 typedef uint64 *pgtbl_t;
 typedef struct mmap_region mmap_region_t;
+typedef struct inode inode_t;
+typedef struct file file_t;
+
+#define N_OPEN_FILE_PER_PROC 10
+#define PROC_NAME_LEN 16
 
 // 进程
 typedef struct proc
 {
     int pid; // 标识符
+#if LAB9
+    char name[PROC_NAME_LEN]; // 进程名称
+#endif
 
     pgtbl_t pgtbl;       // 用户态页表
     uint64 heap_top;     // 用户堆顶(以字节为单位)
@@ -89,9 +97,55 @@ typedef struct proc
 
     uint64 kstack;       // 内核栈的虚拟地址
     context_t ctx;       // 内核态进程上下文
+
+#if LAB9
+    inode_t *cwd;                            // 当前工作目录
+    file_t *open_file[N_OPEN_FILE_PER_PROC]; // 打开文件表
+#endif
 } proc_t;
 
 _Static_assert(sizeof(context_t) == 112, "swtch context ABI");
 _Static_assert(sizeof(trapframe_t) == 288, "trampoline trapframe ABI");
 _Static_assert(__builtin_offsetof(trapframe_t, a0) == 112, "trampoline a0 ABI");
 _Static_assert(__builtin_offsetof(trapframe_t, t6) == 280, "trampoline t6 ABI");
+
+// ELF文件解析定义
+#define ELF_MAGIC 0x464C457FU // "\x7FELF" in little endian
+
+typedef struct elf_header
+{
+    uint32 magic;
+    uint8  elf[12];
+    uint16 type;
+    uint16 machine;
+    uint32 version;
+    uint64 entry;
+    uint64 ph_off;
+    uint64 sh_off;
+    uint32 flags;
+    uint16 eh_size;
+    uint16 ph_ent_size;
+    uint16 ph_ent_num;
+    uint16 sh_ent_size;
+    uint16 sh_ent_num;
+    uint16 sh_str_ndx;
+} elf_header_t;
+
+typedef struct program_header
+{
+    uint32 type;
+    uint32 flags;
+    uint64 off;
+    uint64 va;
+    uint64 pa;
+    uint64 file_size;
+    uint64 mem_size;
+    uint64 align;
+} program_header_t;
+
+#define ELF_PROG_LOAD       1
+#define ELF_PROG_FLAG_EXEC  1
+#define ELF_PROG_FLAG_WRITE 2
+#define ELF_PROG_FLAG_READ  4
+#define ELF_MAXARGS         32
+#define ELF_MAXARG_LEN      (4096 / ELF_MAXARGS)

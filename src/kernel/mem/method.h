@@ -21,6 +21,7 @@ void mem_self_test(void);
 
 bool check_inkernel(uint64 page);
 uint32 pmem_available(bool in_kernel);
+void pmem_stat(uint32 *free_pages_in_kernel, uint32 *free_pages_in_user);
 void vm_freewalk(pgtbl_t pgtbl);
 #if defined(LAB4_TEST) || defined(LAB5_TEST) || defined(LAB6_TESTING)
 void pmem_test_fail_after(int successful_allocations);
@@ -33,7 +34,7 @@ void vm_merge_user(pgtbl_t dst, pgtbl_t src);
 int uvm_copyin(pgtbl_t root, uint64 dst, uint64 src, uint32 len);
 int uvm_copyout(pgtbl_t root, uint64 dst, uint64 src, uint32 len);
 int uvm_copyin_str(pgtbl_t root, uint64 dst, uint64 src, uint32 maxlen);
-uint64 uvm_heap_grow(pgtbl_t root, uint64 top, uint32 len);
+uint64 uvm_heap_grow(pgtbl_t root, uint64 top, uint32 len, int flag);
 uint64 uvm_heap_ungrow(pgtbl_t root, uint64 top, uint32 len);
 int64 uvm_ustack_grow(pgtbl_t root, uint64 old_pages, uint64 fault);
 void uvm_destroy_pgtbl(pgtbl_t root);

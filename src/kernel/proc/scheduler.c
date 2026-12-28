@@ -164,8 +164,21 @@ void proc_first_return(void)
     proc_slot_t *s = slot_of(myproc());
     spinlock_release(&s->lk); // 接过scheduler跨swtch交付的锁。
 #if LAB7
-    if (s == proczero)
+    if (s == proczero) {
         fs_init();
+#if LAB9
+        proc_t *p = &s->proc;
+        memset(p->name, 0, PROC_NAME_LEN);
+        memmove(p->name, "initcode", 9);
+        p->cwd = inode_get(ROOT_INODE);
+        p->open_file[0] = file_open("/dev/stdin", FILE_OPEN_READ);
+        p->open_file[1] = file_open("/dev/stdout", FILE_OPEN_WRITE);
+        p->open_file[2] = file_open("/dev/stderr", FILE_OPEN_WRITE);
+        assert(p->cwd != NULL && p->open_file[0] != NULL &&
+               p->open_file[1] != NULL && p->open_file[2] != NULL,
+               "proc_first_return: failed to open stdio");
+#endif
+    }
 #endif
     // fork复制代码后，执行该进程的hart也需要同步取指缓存。
     asm volatile("fence.i" ::: "memory");
@@ -246,6 +259,15 @@ uint64 proc_fork(void)
     }
     // 等待锁的顺序必须早于进程锁；EMBRYO仍不可运行或被wait回收。
     spinlock_release(&s->lk);
+#if LAB9
+    memmove(child->name, parent->proc.name, PROC_NAME_LEN);
+    child->cwd = parent->proc.cwd ? inode_dup(parent->proc.cwd) : NULL;
+    for (int i = 0; i < N_OPEN_FILE_PER_PROC; i++) {
+        child->open_file[i] = parent->proc.open_file[i]
+                              ? file_dup(parent->proc.open_file[i])
+                              : NULL;
+    }
+#endif
     spinlock_acquire(&wait_lock);
     spinlock_acquire(&s->lk);
     s->parent = parent;
@@ -272,6 +294,21 @@ void proc_reparent(proc_t *p)
 void proc_exit(uint64 code)
 {
     proc_slot_t *s = slot_of(myproc());
+#if LAB9
+    // 在获取 wait_lock 与进程锁之前关闭文件及工作目录，确保可安全获取睡眠锁
+    for (int i = 0; i < N_OPEN_FILE_PER_PROC; i++) {
+        if (s->proc.open_file[i] != NULL) {
+            file_t *f = s->proc.open_file[i];
+            s->proc.open_file[i] = NULL;
+            file_close(f);
+        }
+    }
+    if (s->proc.cwd != NULL) {
+        inode_t *cwd = s->proc.cwd;
+        s->proc.cwd = NULL;
+        inode_put(cwd);
+    }
+#endif
     spinlock_acquire(&wait_lock);
     proc_reparent(&s->proc);
     if (s->parent) proc_try_wakeup(&s->parent->proc);

@@ -83,7 +83,9 @@ void uart_intr(void)
 		int c = uart_getc_sync();
 		if (c == -1)
 			break;
-
+#if LAB9
+		cons_edit(c);
+#else
 		if (c == '\r' || c == '\n')
 		{
 			// 将不同终端的行结束符统一回显为CRLF。
@@ -101,5 +103,6 @@ void uart_intr(void)
 		{
 			uart_putc_sync(c);
 		}
+#endif
 	}
 }

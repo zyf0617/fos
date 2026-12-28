@@ -120,7 +120,8 @@ void inode_append(inode_disk_t *ip, void *data, unsigned int len)
 
     if (new_blocks > old_blocks) {
         if (new_blocks > INODE_BLOCK_INDEX_1) {
-            fprintf(stderr, "inode_append: data len out of space!\n");
+            fprintf(stderr, "inode_append: data len out of space (%u blocks > %u)!\n",
+                    new_blocks, (unsigned int)INODE_BLOCK_INDEX_1);
             exit(1);
         }
         for (unsigned int i = old_blocks; i < new_blocks; i++)
@@ -148,14 +149,38 @@ void inode_append(inode_disk_t *ip, void *data, unsigned int len)
     ip->size += tar_len;
 }
 
+/* /aaaa/bbb/ccc.elf -> ccc */
+static void get_name_from_path(const char *path, char *name)
+{
+    const char *basename = path;
+    const char *p = strrchr(path, '/');
+    if (p != NULL)
+        basename = p + 1;
+
+    if (*basename == '\0') {
+        name[0] = '\0';
+        return;
+    }
+
+    const char *dot = strchr(basename, '.');
+    size_t len = dot != NULL ? (size_t)(dot - basename) : strlen(basename);
+    if (len >= MAXLEN_FILENAME)
+        len = MAXLEN_FILENAME - 1;
+    memcpy(name, basename, len);
+    name[len] = '\0';
+}
+
 int main(int argc, char *argv[])
 {
     assert(argc >= 2);
+    assert(argc <= ELF_MAXARGS);
     assert(BLOCK_SIZE % sizeof(inode_disk_t) == 0);
 
-    inode_disk_t inode[3];
-    unsigned int inode_num[3];
-    dentry_t dentry[4];
+    unsigned int inode_num[ELF_MAXARGS];
+    inode_disk_t inode[ELF_MAXARGS];
+    dentry_t dentry[ELF_MAXARGS];
+    memset(inode_num, 0, sizeof(inode_num));
+    memset(inode, 0, sizeof(inode));
     memset(dentry, 0, sizeof(dentry));
 
     sb.magic_num = FS_MAGIC;
@@ -195,27 +220,40 @@ int main(int argc, char *argv[])
     strcpy(dentry[1].name, "..");
     inode_append(&inode[0], dentry, sizeof(dentry_t) * 2);
 
-    // 预置文件：ABCD.txt 与 abcd.txt
-    inode_num[1] = inode_alloc();
-    inode_num[2] = inode_alloc();
-    inode_init(&inode[1], INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
-    inode_init(&inode[2], INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
+    // 注册 argv[2..argc-1] 传入的用户可执行程序
+    char name[MAXLEN_FILENAME];
+    for (int i = 2; i < argc; i++) {
+        get_name_from_path(argv[i], name);
+        inode_num[i] = inode_alloc();
+        inode_init(&inode[i], INODE_TYPE_DATA, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
+        dentry[i].inode_num = xint(inode_num[i]);
+        strcpy(dentry[i].name, name);
+    }
+    if (argc > 2)
+        inode_append(&inode[0], dentry + 2, sizeof(dentry_t) * (unsigned int)(argc - 2));
 
-    dentry[2].inode_num = xint(inode_num[1]);
-    dentry[3].inode_num = xint(inode_num[2]);
-    strcpy(dentry[2].name, "ABCD.txt");
-    strcpy(dentry[3].name, "abcd.txt");
-    inode_append(&inode[0], dentry + 2, sizeof(dentry_t) * 2);
-
-    char tmp[26];
-    for (int i = 0; i < 26; i++)
-        tmp[i] = 'A' + i;
-    for (int i = 0; i < 200; i++)
-        inode_append(&inode[1], tmp, sizeof(tmp));
-    for (int i = 0; i < 26; i++)
-        tmp[i] = 'a' + i;
-    for (int i = 0; i < 500; i++)
-        inode_append(&inode[2], tmp, sizeof(tmp));
+    // 将 ELF 文件内容写入对应 inode
+    char buf[BLOCK_SIZE];
+    for (int i = 2; i < argc; i++) {
+        int fd = open(argv[i], O_RDONLY);
+        if (fd < 0) {
+            perror(argv[i]);
+            exit(1);
+        }
+        for (;;) {
+            ssize_t read_len = read(fd, buf, BLOCK_SIZE);
+            if (read_len < 0) {
+                perror("read");
+                exit(1);
+            }
+            if (read_len == 0)
+                break;
+            inode_append(&inode[i], buf, (unsigned int)read_len);
+            if (read_len < BLOCK_SIZE)
+                break;
+        }
+        close(fd);
+    }
 
     // 写回超级块与 inode
     super_block_t sb_disk;
@@ -235,7 +273,9 @@ int main(int argc, char *argv[])
     memcpy(data_buf, &sb_disk, sizeof(sb_disk));
     block_rw(0, data_buf, true);
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < argc; i++) {
+        if (i == 1)
+            continue;
         inode[i].type = xshort(inode[i].type);
         inode[i].major = xshort(inode[i].major);
         inode[i].minor = xshort(inode[i].minor);

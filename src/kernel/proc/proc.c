@@ -29,6 +29,11 @@ pgtbl_t proc_pgtbl_init(uint64 trapframe)
 void proc_release_resources(proc_t *p)
 {
     assert(p && myproc() != p, "proc_release: process still current");
+#if LAB9
+    assert(p->cwd == NULL, "proc_release: cwd not closed");
+    for (int i = 0; i < N_OPEN_FILE_PER_PROC; i++)
+        assert(p->open_file[i] == NULL, "proc_release: open_file not closed");
+#endif
     // 调用者保证该地址空间已停止使用；预映射的内核栈由运行层持有。
     uvm_destroy_pgtbl(p->pgtbl);
     if (p->tf)

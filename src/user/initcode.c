@@ -1,4 +1,64 @@
 #include "sys.h"
+
+#if LAB9
+#ifndef LAB9_TEST_NAME
+#define LAB9_TEST_NAME "test_1"
+#endif
+
+static int ustrlen(const char *s)
+{
+    int n = 0;
+    while (s[n] != '\0')
+        n++;
+    return n;
+}
+
+__attribute__((section(".text.entry"))) int main(void)
+{
+    char path[] = "./" LAB9_TEST_NAME;
+    char arg0[] = LAB9_TEST_NAME;
+    char arg1[] = "111";
+    char arg2[] = "222";
+    char arg3[] = "333";
+    char *argv[] = {arg0, arg1, arg2, arg3, 0};
+
+    char str_1[] = "initcode: fork fail!\n";
+    char str_2[] = "\n======== test start  ========\n\n";
+    char str_3[] = "\n======== test sucess ========\n";
+    char str_4[] = "\n======== test fail   ========\n";
+    char str_5[] = "initcode: exec fail!\n";
+
+    long pid = syscall(SYS_fork);
+
+    if (pid < 0) {
+        syscall(SYS_write, 1, sizeof(str_1) - 1, str_1);
+    } else if (pid == 0) {
+        syscall(SYS_write, 1, 4, "run ");
+        syscall(SYS_write, 1, ustrlen(path), path);
+        for (int i = 0; argv[i] != 0; i++) {
+            syscall(SYS_write, 1, 1, " ");
+            syscall(SYS_write, 1, ustrlen(argv[i]), argv[i]);
+        }
+        syscall(SYS_write, 1, 1, "\n");
+        syscall(SYS_write, 1, sizeof(str_2) - 1, str_2);
+        long ret = syscall(SYS_exec, path, argv);
+        if (ret != 0) {
+            syscall(SYS_write, 1, sizeof(str_5) - 1, str_5);
+            syscall(SYS_exit, 1);
+        }
+    } else {
+        unsigned int exit_state = 1;
+        syscall(SYS_wait, &exit_state);
+        if (exit_state == 0)
+            syscall(SYS_write, 1, sizeof(str_3) - 1, str_3);
+        else
+            syscall(SYS_write, 1, sizeof(str_4) - 1, str_4);
+    }
+
+    for (;;)
+        syscall(SYS_sleep, 10);
+}
+#else
 #ifndef LAB4_SCENARIO
 #define LAB4_SCENARIO 0
 #endif
@@ -183,3 +243,4 @@ demo_failed:
         asm volatile("" ::: "memory");
 #endif
 }
+#endif

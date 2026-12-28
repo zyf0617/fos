@@ -137,3 +137,11 @@ uint32 pmem_available(bool in_kernel)
     spinlock_release(&region->lk);
     return count;
 }
+
+void pmem_stat(uint32 *free_pages_in_kernel, uint32 *free_pages_in_user)
+{
+    if (free_pages_in_kernel)
+        *free_pages_in_kernel = pmem_available(true);
+    if (free_pages_in_user)
+        *free_pages_in_user = pmem_available(false);
+}

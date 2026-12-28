@@ -11,6 +11,9 @@ static spinlock_t print_lk;
 void print_init(void)
 {
     uart_init();
+#if LAB9
+    cons_init();
+#endif
     spinlock_init(&print_lk, "printf");
 }
 

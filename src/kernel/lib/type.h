@@ -1,5 +1,6 @@
 #pragma once
 #include "../arch/type.h"
+#include "../lock/type.h"
 #include "../proc/type.h"
 #include <stdarg.h>
 
@@ -54,3 +55,14 @@ typedef struct cpu
     proc_t *proc;
     context_t ctx;
 } cpu_t;
+
+#define CONSOLE_INPUT_BUF 128
+
+typedef struct console
+{
+    spinlock_t lk;
+    char buf[CONSOLE_INPUT_BUF];
+    int read_idx;
+    int writ_idx;
+    int edit_idx;
+} console_t;
