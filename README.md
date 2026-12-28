@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-基于个人 `lab-3` 分支接入课程 `lab4` 模板（来源提交 `11fd5f65bfc9fbc826a6388849aba9cbb3ed016a`）。保留原有 OpenSBI 任意 boot hart 初始化、内存自检及内核态中断处理。
+基于个人 `lab-3` 分支接入课程 `lab4` 模板。保留原有 OpenSBI 任意 boot hart 初始化、内存自检及内核态中断处理。
 
 - 首进程 `proczero` 拥有独立 Sv39 页表、用户代码页、用户栈、内核栈与 trapframe。
 - 用户代码从 `0x1000` 运行，零页不映射；代码 RXU、栈 RWU，trampoline/trapframe 不允许用户直接访问。
