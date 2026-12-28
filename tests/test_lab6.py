@@ -28,7 +28,7 @@ def build(name, **options):
     target = OUT / name
     target.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(['make', '--no-print-directory', 'build',
-                             f'TARGET={target.relative_to(ROOT)}', 'LAB6=1',
+                             f'TARGET={target.relative_to(ROOT)}', 'LAB6=1', 'LAB7=0',
                              *[f'{k}={v}' for k, v in options.items()]], cwd=ROOT,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (target / 'build.log').write_bytes(result.stdout)

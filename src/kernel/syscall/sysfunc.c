@@ -70,3 +70,115 @@ uint64 sys_munmap(void)
     if (!page_length(length)) return (uint64)-1;
     return uvm_munmap(arg_raw(0), length / PGSIZE);
 }
+
+#if LAB7
+extern super_block_t sb;
+
+// 分配一个空闲数据块，返回全局块号
+uint64 sys_alloc_block(void)
+{
+    return bitmap_alloc_block();
+}
+
+// 释放指定数据块
+uint64 sys_free_block(void)
+{
+    uint32 block_num = 0;
+    arg_uint32(0, &block_num);
+    bitmap_free_block(block_num);
+    return 0;
+}
+
+// 分配一个空闲 inode，返回编号
+uint64 sys_alloc_inode(void)
+{
+    return bitmap_alloc_inode();
+}
+
+// 释放指定 inode
+uint64 sys_free_inode(void)
+{
+    uint32 inode_num = 0;
+    arg_uint32(0, &inode_num);
+    bitmap_free_inode(inode_num);
+    return 0;
+}
+
+// 打印位图：0 为数据位图，1 为 inode 位图，非法参数返回 -1
+uint64 sys_show_bitmap(void)
+{
+    uint32 choose_bitmap = 0;
+    arg_uint32(0, &choose_bitmap);
+    if (choose_bitmap == 0)
+        bitmap_print(true);
+    else if (choose_bitmap == 1)
+        bitmap_print(false);
+    else
+        return (uint64)-1;
+    return 0;
+}
+
+// 获取指定块号对应的 buffer 指针，越界返回 -1
+uint64 sys_get_block(void)
+{
+    uint32 block_num = 0;
+    arg_uint32(0, &block_num);
+    if (block_num >= sb.total_blocks)
+        return (uint64)-1;
+    return (uint64)buffer_get(block_num);
+}
+
+// 将 buffer 数据复制到用户空间，失败返回 -1
+uint64 sys_read_block(void)
+{
+    uint64 addr_buf = 0, addr_data = 0;
+    arg_uint64(0, &addr_buf);
+    arg_uint64(1, &addr_data);
+    buffer_t *buf = (buffer_t *)addr_buf;
+    if (buf == NULL || buf->data == NULL)
+        return (uint64)-1;
+    return uvm_copyout(myproc()->pgtbl, addr_data, (uint64)buf->data, BLOCK_SIZE) ? (uint64)-1 : 0;
+}
+
+// 从用户空间复制数据到 buffer 并写回磁盘，失败返回 -1
+uint64 sys_write_block(void)
+{
+    uint64 addr_buf = 0, addr_data = 0;
+    arg_uint64(0, &addr_buf);
+    arg_uint64(1, &addr_data);
+    buffer_t *buf = (buffer_t *)addr_buf;
+    if (buf == NULL || buf->data == NULL)
+        return (uint64)-1;
+    if (uvm_copyin(myproc()->pgtbl, (uint64)buf->data, addr_data, BLOCK_SIZE))
+        return (uint64)-1;
+    buffer_write(buf);
+    return 0;
+}
+
+// 归还 buffer 引用并释放其睡眠锁，空指针返回 -1
+uint64 sys_put_block(void)
+{
+    uint64 addr_buf = 0;
+    arg_uint64(0, &addr_buf);
+    if (addr_buf == 0)
+        return (uint64)-1;
+    buffer_put((buffer_t *)addr_buf);
+    return 0;
+}
+
+// 打印活跃/非活跃缓冲链表状态
+uint64 sys_show_buffer(void)
+{
+    buffer_print_info();
+    return 0;
+}
+
+// 回收非活跃链表中最多 buffer_count 个缓冲数据页
+uint64 sys_flush_buffer(void)
+{
+    uint32 buffer_count = 0;
+    arg_uint32(0, &buffer_count);
+    buffer_freemem(buffer_count);
+    return 0;
+}
+#endif

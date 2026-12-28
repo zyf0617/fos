@@ -132,6 +132,19 @@ void external_interrupt_handler(void)
             lab4_user_uart_interrupts++;
 #endif
     }
+#if LAB7
+#ifdef VISIONFIVE2
+    else if (irq == SDIO_IRQ)
+    {
+        sdio_disk_intr();
+    }
+#else
+    else if (irq == VIRTIO_IRQ)
+    {
+        virtio_disk_intr();
+    }
+#endif
+#endif
     else if (irq != 0)
     {
         printf("unexpected external irq %d\n", irq);

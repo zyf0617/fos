@@ -6,3 +6,4 @@
 #include "../lock/mod.h"
 
 #include "../proc/mod.h"
+#include "../fs/mod.h"

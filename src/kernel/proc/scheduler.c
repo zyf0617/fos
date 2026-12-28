@@ -163,6 +163,10 @@ void proc_first_return(void)
 {
     proc_slot_t *s = slot_of(myproc());
     spinlock_release(&s->lk); // 接过scheduler跨swtch交付的锁。
+#if LAB7
+    if (s == proczero)
+        fs_init();
+#endif
     // fork复制代码后，执行该进程的hart也需要同步取指缓存。
     asm volatile("fence.i" ::: "memory");
     trap_user_return();

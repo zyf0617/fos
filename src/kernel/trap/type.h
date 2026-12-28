@@ -30,6 +30,7 @@
 #else
 #define TIMER_INTERVAL 1000000ull
 #endif
+#define INTERVAL TIMER_INTERVAL
 
 typedef struct timer
 {

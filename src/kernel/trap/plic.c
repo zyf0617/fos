@@ -4,6 +4,13 @@
 void plic_init(void)
 {
     *(volatile uint32 *)PLIC_PRIORITY(UART_IRQ) = 1;
+#if LAB7
+#ifdef VISIONFIVE2
+    *(volatile uint32 *)PLIC_PRIORITY(SDIO_IRQ) = 1;
+#else
+    *(volatile uint32 *)PLIC_PRIORITY(VIRTIO_IRQ) = 1;
+#endif
+#endif
 }
 
 // 为当前hart的S-mode context开启UART中断，并接受所有正优先级事件。
@@ -14,8 +21,20 @@ void plic_inithart(void)
 
     for (int i = 0; i < 5; i++)
         *(volatile uint32 *)(PLIC_SENABLE(hartid) + 4 * i) = 0;
-    *(volatile uint32 *)(PLIC_SENABLE(hartid) + 4 * (UART_IRQ / 32)) =
-        (uint64)hartid == boot_hartid ? (1u << (UART_IRQ % 32)) : 0;
+    if ((uint64)hartid == boot_hartid)
+    {
+        *(volatile uint32 *)(PLIC_SENABLE(hartid) + 4 * (UART_IRQ / 32)) |=
+            (1u << (UART_IRQ % 32));
+#if LAB7
+#ifdef VISIONFIVE2
+        *(volatile uint32 *)(PLIC_SENABLE(hartid) + 4 * (SDIO_IRQ / 32)) |=
+            (1u << (SDIO_IRQ % 32));
+#else
+        *(volatile uint32 *)(PLIC_SENABLE(hartid) + 4 * (VIRTIO_IRQ / 32)) |=
+            (1u << (VIRTIO_IRQ % 32));
+#endif
+#endif
+    }
     *(volatile uint32 *)PLIC_SPRIORITY(hartid) = 0;
 }
 

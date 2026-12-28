@@ -3,6 +3,7 @@
 #include "mem/mod.h"
 #include "trap/mod.h"
 #include "proc/mod.h"
+#include "fs/mod.h"
 //_entry在kernel.ld中定义 将后续hart中的启动地址定义为该地址
 extern void _entry_secondary(void);
 
@@ -25,6 +26,13 @@ void main(void)
         proc_init();
 #endif
         trap_kernel_init();
+#if LAB7
+#ifdef VISIONFIVE2
+        sdio_disk_init();
+#else
+        virtio_disk_init();
+#endif
+#endif
         __sync_synchronize();
         init_state = 2;
 

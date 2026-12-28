@@ -8,6 +8,23 @@ static uint64 user_pa(pgtbl_t root, uint64 address, int required)
     if (address >= VA_MAX)
         return 0;
     pte_t *pte = vm_getpte(root, address, false);
+#if LAB7
+    if ((!pte || !(*pte & PTE_V)) && myproc() != NULL && root == myproc()->pgtbl)
+    {
+        proc_t *p = myproc();
+        uint64 sp = round_down(p->tf->sp);
+        if (address >= sp && address >= MMAP_END &&
+            address < USER_STACK_TOP - p->ustack_npage * PGSIZE)
+        {
+            int64 pages = uvm_ustack_grow(root, p->ustack_npage, address);
+            if (pages > 0)
+            {
+                p->ustack_npage = (uint64)pages;
+                pte = vm_getpte(root, address, false);
+            }
+        }
+    }
+#endif
     if (!pte || (*pte & (PTE_V | PTE_U | required)) != (PTE_V | PTE_U | required) || PTE_CHECK(*pte))
         return 0;
     return PTE_TO_PA(*pte) + address % PGSIZE;

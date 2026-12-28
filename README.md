@@ -1,28 +1,21 @@
-# Lab 6：多进程调度与生命周期
+# Lab 7：文件系统之磁盘管理
 
-本分支承接 `lab5`，实现多进程调度、用户/内核时钟抢占、`fork`/`exit`/`wait` 生命周期管理、通道睡眠唤醒、定时睡眠与睡眠锁。
+本分支承接 `lab6`，在多进程调度与生命周期基础上构建文件系统底层基础设施。
 
 ## 主要实现
 
-- **进程表与多核调度（`src/kernel/proc/scheduler.c`）**：32 个进程槽，每槽带独立内核栈与 guard 页；支持 QEMU 1/2 hart 调度与安全跨核迁移。
-- **进程生命周期**：`fork` 完整复制代码/堆/栈/`mmap` 与 `trapframe`（分配失败全量回滚）；`exit` 与用户故障保留 `ZOMBIE`，`wait` 复制 32 位 `int` 退出码后回收（坏指针不消费僵尸）；首进程（PID 1）持续收养孤儿。
-- **同步与睡眠**：通道 `sleep`/`wakeup`、`timer_wait`（共享 tick 约 100ms）、睡眠锁 `sleeplock`。
-- **抢占与现场**：用户态与无自旋锁的内核态时钟中断均可抢占；仅保存整数现场，用户浮点/向量关闭。
-
-## 系统调用表（1–10）
-
-| 编号 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 服务 | `brk` | `mmap` | `munmap` | `print_str` | `print_int` | `getpid` | `fork` | `wait` | `exit` | `sleep` |
+- **磁盘映像构建（`src/mkfs/`）**：按 `[ superblock | inode bitmap | inode region | data bitmap | data region ]` 布局生成 5GB 稀疏 `disk.img`（`BLOCK_SIZE = 4096`，`N_INODE = 65536`，`N_DATA_BLOCK = 5 * 512 * 512`）。
+- **块设备驱动与内核适配（`src/kernel/fs/virtio.c`, `sdio.c`）**：接入 QEMU `virtio-blk` 与 VisionFive2 `sdio` 驱动；在 `kvm_init` 中映射磁盘 MMIO 寄存器，`vm_getpte` 支持 `NULL` 表示内核页表；PLIC 与 `trap_kernel.c` 启用并分发磁盘中断；`main.c` 初始化磁盘驱动。
+- **双链表 LRU 缓冲缓存（`src/kernel/fs/buf.c`）**：维护 `active` / `inactive` 双向循环链表，数据页按需从物理内存池分配并支持 `buffer_freemem` 回收；通过 `sleeplock` 保护块数据读写，在首进程 `proc_first_return` 中调用 `fs_init()` 读取并校验超级块。
+- **位图管理（`src/kernel/fs/bitmap.c`）**：基于缓冲系统实现 `bitmap_alloc_block`、`bitmap_alloc_inode`、`bitmap_free_block`、`bitmap_free_inode` 与 `bitmap_print`。
+- **新增系统调用（11–21）**：`alloc_block`、`free_block`、`alloc_inode`、`free_inode`、`show_bitmap`、`get_block`、`read_block`、`write_block`、`put_block`、`show_buffer`、`flush_buffer`。
 
 ## 常用命令
 
 ```sh
-make build                      # 默认 QEMU 双核构建
-make run                        # fork → sleep(30) → exit(1234) → wait 演示
-make run CPUNUM=1               # 单核模式运行
-make test-lab6                  # 1/2 核自动化验收（等同 make test）
-make build PLATFORM=vf2         # VisionFive2 镜像构建（实板待验）
+make build                      # 构建 QEMU 内核与 disk.img
+make run                        # 运行默认 Lab 7 演示
+make test-lab7                  # 运行 1/2 核超级块、位图及 LRU 缓冲验收（等同 make test）
+make build PLATFORM=vf2         # 构建 VisionFive2 内核镜像（含 sdio 驱动）
+make test-lab6                  # 回归验证 Lab 6
 ```
-
-历史实验可通过 `make test-lab3`、`make test-lab4`、`make test-lab5` 回归验证；使用 `make run LAB6=0` 启动 Lab 5 演示。

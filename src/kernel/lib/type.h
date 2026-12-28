@@ -41,6 +41,12 @@
 #define UART_IRQ 10
 #endif
 
+// 辅助宏
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define ALIGN_UP(addr, refer) (((addr) + (refer) - 1) & ~((refer) - 1))
+#define ALIGN_DOWN(addr, refer) ((addr) & ~((refer) - 1))
+
 typedef struct cpu
 {
     int noff;   // 关中断的深度

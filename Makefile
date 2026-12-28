@@ -14,12 +14,25 @@ endif
 include common.mk
 .DEFAULT_GOAL := build
 
-# Lab6默认；前序实验继续使用原 ABI。
+# Lab6/Lab7默认；前序实验继续使用原 ABI。
 LAB6 ?= $(if $(filter 1,$(TESTING) $(LAB5_TEST)),0,1)
 LAB6_TEST ?= 0
+LAB7 ?= $(if $(or $(filter 0,$(LAB6)),$(filter 1,$(TESTING) $(LAB5_TEST) $(LAB6_TEST))),0,1)
+LAB7_TEST ?= 0
+LAB7_BUF_TEST ?= $(LAB7_TEST)
 ifneq ($(LAB6),0)
 ifneq ($(LAB6),1)
 $(error LAB6 must be 0 or 1)
+endif
+endif
+ifneq ($(LAB7),0)
+ifneq ($(LAB7),1)
+$(error LAB7 must be 0 or 1)
+endif
+endif
+ifeq ($(LAB7),1)
+ifneq ($(LAB6),1)
+$(error LAB7 requires LAB6=1)
 endif
 endif
 ifeq ($(LAB6),1)
@@ -31,7 +44,10 @@ ifneq ($(CPUNUM),2)
 $(error Lab 5 QEMU requires CPUNUM=2)
 endif
 endif
-CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST)
+CFLAGS += -DLAB6=$(LAB6) -DLAB6_TEST=$(LAB6_TEST) -DLAB7=$(LAB7) -DLAB7_TEST=$(LAB7_TEST)
+ifeq ($(LAB7_BUF_TEST),1)
+CFLAGS += -DLAB7_BUF_TEST
+endif
 ifeq ($(PLATFORM),qemu)
 CFLAGS += -DNCPU=$(CPUNUM)
 endif
@@ -78,6 +94,7 @@ TARGET ?= target/$(PLATFORM)
 # 定义各模块路径
 KernelPath = src/kernel
 UserPath = src/user
+MKFSPath = src/mkfs
 # 内核链接脚本
 KERNEL_LD = $(TARGET)/kernel/kernel.ld
 # 用户程序链接脚本 (用户程序从USER_BASE = 0x1000开始执行)
@@ -90,6 +107,7 @@ ELFUser = $(TARGET)/user/initcode.elf
 NakedUser = $(TARGET)/user/initcode.bin
 # initcode数组的头文件 (由proc.c直接#include)
 InitcodeHeader = $(TARGET)/user/initcode.h
+DISKIMG = $(TARGET)/mkfs/disk.img
 
 # 收集内核源代码文件（.c和.S汇编文件）
 KernelSourceFile = $(wildcard $(KernelPath)/*.c) $(wildcard $(KernelPath)/*.S)
@@ -128,6 +146,10 @@ QEMU     = qemu-system-riscv64  # 指定QEMU程序
 OPENSBI ?= default
 QEMUOPTS = -machine virt -bios $(OPENSBI) -kernel $(ELFKernel)  # 使用OpenSBI启动S-mode内核
 QEMUOPTS += -m 130M -smp $(CPUNUM) -nographic  # 物理内存从0x80000000到0x88200000
+ifeq ($(LAB7),1)
+QEMUOPTS += -drive file=$(DISKIMG),if=none,format=raw,id=x0
+QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+endif
 
 # 调试相关配置
 GDBPORT = $(shell expr `id -u` % 5000 + 25000)  # 动态计算GDB端口号
@@ -164,7 +186,15 @@ endif
 ifeq ($(PLATFORM),vf2)
 build: $(NakedKernel)
 endif
-build: $(TARGET) $(ELFKernel) 
+ifeq ($(LAB7),1)
+build: $(TARGET) $(ELFKernel) $(DISKIMG)
+else
+build: $(TARGET) $(ELFKernel)
+endif
+
+$(DISKIMG): $(MKFSPath)/mkfs.c $(MKFSPath)/mkfs.h | $(TARGET)
+	gcc -std=gnu11 -Wall -Werror -Wno-error=unused-but-set-variable -I. -o $(TARGET)/mkfs/mkfs $(MKFSPath)/mkfs.c
+	$(TARGET)/mkfs/mkfs $@
 
 # 创建输出目录结构（如果不存在）
 .PHONY: $(TARGET)
@@ -177,8 +207,10 @@ $(TARGET):
 	@mkdir -p $(TARGET)/kernel/mem
 	@mkdir -p $(TARGET)/kernel/trap
 	@mkdir -p $(TARGET)/kernel/proc
+	@mkdir -p $(TARGET)/kernel/fs
 	@mkdir -p $(TARGET)/kernel/syscall
 	@mkdir -p $(TARGET)/user
+	@mkdir -p $(TARGET)/mkfs
 
 # 编译规则：将汇编文件(.S)编译为目标文件(.o)
 $(TARGET)/kernel/%.o: $(KernelPath)/%.S | $(TARGET)
@@ -232,8 +264,11 @@ clean:
 	rm -rf $(TARGET)
 	rm -f $(InitcodeHeader)
 
-# Lab4完整验收与保留的Lab3内核态基线。
-test: test-lab6
+# Lab7默认验收；旧实验保留各自测试入口。
+test: test-lab7
+
+test-lab7:
+	python3 tests/test_lab7.py
 
 test-lab6:
 	python3 tests/test_lab6.py
@@ -247,7 +282,7 @@ test-lab4:
 test-lab3:
 	python3 tests/test_lab4.py --lab3
 
-.PHONY: build run clean debug test test-lab6 test-lab3 test-lab4 test-lab5
+.PHONY: build run clean debug test test-lab7 test-lab6 test-lab3 test-lab4 test-lab5
 
 # 配置变化也必须重编译，避免测试宏或用户入口混入另一种镜像。
 $(TARGET)/build-config: FORCE | $(TARGET)

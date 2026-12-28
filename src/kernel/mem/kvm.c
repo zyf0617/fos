@@ -1,5 +1,6 @@
 #include "mod.h"
 #include "../trap/type.h"
+#include "../fs/type.h"
 
 static pgtbl_t kernel_pgtbl;
 extern char trampoline[];
@@ -44,6 +45,8 @@ static pte_t *walk(pgtbl_t root, uint64 va, bool alloc, bool transaction)
 
 pte_t *vm_getpte(pgtbl_t root, uint64 va, bool alloc)
 {
+    if (root == NULL)
+        root = kernel_pgtbl;
     return walk(root, va, alloc, false);
 }
 
@@ -150,6 +153,13 @@ void kvm_init(void)
     uint64 stacks[PROC_SLOTS] = {0};
     if (root == NULL ||
         vm_mappages(root, UART_BASE, UART_BASE, PGSIZE, PTE_R | PTE_W) ||
+#if LAB7
+#ifdef VISIONFIVE2
+        vm_mappages(root, SDIO_BASE, SDIO_BASE, PGSIZE, PTE_R | PTE_W) ||
+#else
+        vm_mappages(root, VIRTIO_BASE, VIRTIO_BASE, PGSIZE, PTE_R | PTE_W) ||
+#endif
+#endif
         vm_mappages(root, PLIC_BASE, PLIC_BASE, PLIC_SIZE, PTE_R | PTE_W) ||
         vm_mappages(root, KERNEL_BASE, KERNEL_BASE,
                     (uint64)KERNEL_DATA - KERNEL_BASE, PTE_R | PTE_X) ||
